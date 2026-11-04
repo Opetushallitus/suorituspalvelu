@@ -52,3 +52,5 @@ cdk.out
 
 ### Claude ###
 .claude/
+# CA certificate
+*.pem
