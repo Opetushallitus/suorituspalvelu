@@ -54,3 +54,6 @@ cdk.out
 .claude/
 # CA certificate
 *.pem
+
+.metals/
+.bloop/
