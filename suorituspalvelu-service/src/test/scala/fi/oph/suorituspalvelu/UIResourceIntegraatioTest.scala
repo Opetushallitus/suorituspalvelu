@@ -1203,7 +1203,7 @@ class UIResourceIntegraatioTest extends BaseIntegraatioTesti {
     Mockito.when(onrIntegration.getAliasesForPersonOids(eqTo(Set(oppijaNumero)))(any[RetryConfig]())).thenReturn(Future.successful(PersonOidsWithAliases(Map(oppijaNumero -> Set(oppijaNumero)))))
 
     // mockataan VTS-vastaus - ei vastaanottoja
-    Mockito.when(vtsClient.fetchVastaanotot(oppijaNumero)).thenReturn(Future.successful(None))
+    Mockito.when(vtsClient.fetchVastaanotot(oppijaNumero)).thenReturn(Future.successful(Vastaanotot(Seq.empty, Seq.empty)))
 
     // suoritetaan kutsu ja parseroidaan vastaus
     val request = OppijanVastaanototRequest(Optional.of(oppijaNumero))
@@ -1242,7 +1242,7 @@ class UIResourceIntegraatioTest extends BaseIntegraatioTesti {
     // mockataan VTS-vastaus: yksi Kouta-vastaanotto ja yksi vanhan tarjonnan vastaanotto
     val koutaVastaanotto = OpintopolkuVastaanotto(oppijaNumero, hakuOid, hakukohdeOid, "VastaanotaSitovasti", "2025-07-15T10:00:00Z")
     val vanhaVastaanotto = OpintopolkuVastaanotto(oppijaNumero, vanhaHakuOid, vanhaHakukohdeOid, "VastaanotaEhdollisesti", "2024-08-01T12:00:00Z")
-    Mockito.when(vtsClient.fetchVastaanotot(oppijaNumero)).thenReturn(Future.successful(Some(Vastaanotot(Seq(koutaVastaanotto, vanhaVastaanotto), Seq.empty))))
+    Mockito.when(vtsClient.fetchVastaanotot(oppijaNumero)).thenReturn(Future.successful(Vastaanotot(Seq(koutaVastaanotto, vanhaVastaanotto), Seq.empty)))
 
     // mockataan Kouta-vastaukset
     val koutaHaku = KoutaHaku(

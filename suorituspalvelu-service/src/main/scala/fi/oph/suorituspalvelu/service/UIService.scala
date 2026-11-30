@@ -245,9 +245,9 @@ class UIService {
 
   def haeOppijanVastaanotot(henkiloOid: String): Option[(Seq[VastaanottoUI], Seq[VanhaVastaanottoUI])] =
     resolveMasterHenkilo(henkiloOid).map(masterHenkilo => {
-      val vastaanotot: Seq[Vastaanotot] = Await.result(vtsClient.fetchVastaanotot(henkiloOid), VTS_TIMEOUT).toSeq
-      val opintopolku = EntityToUIConverter.getVastaanotot(vastaanotot.flatMap(_.opintopolku), hakuProvider, hakukohdeProvider, organisaatioProvider)
-      val vanhat = EntityToUIConverter.getVanhatVastaanotot(vastaanotot.flatMap(_.vanhat))
+      val vastaanotot: Vastaanotot = Await.result(vtsClient.fetchVastaanotot(henkiloOid), VTS_TIMEOUT)
+      val opintopolku = EntityToUIConverter.getVastaanotot(vastaanotot.opintopolku, hakuProvider, hakukohdeProvider, organisaatioProvider)
+      val vanhat = EntityToUIConverter.getVanhatVastaanotot(vastaanotot.vanhat)
       (opintopolku, vanhat)
     })
 
