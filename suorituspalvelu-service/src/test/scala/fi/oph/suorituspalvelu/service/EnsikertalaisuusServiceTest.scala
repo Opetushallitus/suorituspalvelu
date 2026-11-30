@@ -6,6 +6,7 @@ import fi.oph.suorituspalvelu.integration.client.{AtaruHakemusBaseFields, AtaruV
 import fi.oph.suorituspalvelu.integration.{OnrIntegration, PersonOidsWithAliases, TarjontaIntegration}
 import fi.oph.suorituspalvelu.mankeli.{AvainArvoConstants, AvainArvoContainer, EnsikertalaisuusConstants, EnsikertalaisuusService, EnsikertalaisuusTulos, MenettamisenPeruste}
 import fi.oph.suorituspalvelu.parsing.koski.Kielistetty
+import fi.oph.suorituspalvelu.yos.YosConstants
 import org.junit.jupiter.api.{Assertions, Test}
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.TestInstance.Lifecycle
@@ -453,5 +454,109 @@ class EnsikertalaisuusServiceTest extends BaseIntegraatioTesti {
     Assertions.assertEquals(AvainArvoConstants.ensikertalainenKey, avainArvo.avain)
     Assertions.assertEquals("false", avainArvo.arvo)
     Assertions.assertEquals(Seq(peruste), avainArvo.selitteet)
+  }
+
+  /**
+   * Högskolan på Ålandin tutkintoon johtava opiskeluoikeus ei päätä ensikertalaisuutta
+   */
+  @Test def testHogskolanPaAlandOpiskeluoikeusEiPaataEnsikertalaisuutta(): Unit = {
+    val oo = luoKKOpiskeluoikeus(LocalDate.of(2020, 9, 1), LocalDate.of(2030, 12, 31), isTutkintoonJohtava = true)
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val result = ensikertalaisuusService.paatteleMenettamisenPeruste(
+      HENKILO_OID, leikkuriLocalDate, Seq(oo), Seq.empty, Seq.empty, None)
+    assertEnsikertalainen(result)
+  }
+
+  /**
+   * Högskolan på Ålandissa suoritettu tutkinto ei päätä ensikertalaisuutta
+   */
+  @Test def testHogskolanPaAlandTutkintoEiPaataEnsikertalaisuutta(): Unit = {
+    val tutkinto = luoKKTutkinto(SuoritusTila.VALMIS, Some(LocalDate.of(2024, 6, 1)))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val oo = luoKKOpiskeluoikeus(LocalDate.of(2020, 9, 1), LocalDate.of(2024, 6, 1), isTutkintoonJohtava = true, Set(tutkinto))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val result = ensikertalaisuusService.paatteleMenettamisenPeruste(
+      HENKILO_OID, leikkuriLocalDate, Seq(oo), Seq.empty, Seq.empty, None)
+    assertEnsikertalainen(result)
+  }
+
+  /**
+   * Högskolan på Ålandin synteettisessä opiskeluoikeudessa suoritettu tutkinto ei päätä ensikertalaisuutta
+   */
+  @Test def testHogskolanPaAlandSynteettinenTutkintoEiPaataEnsikertalaisuutta(): Unit = {
+    val tutkinto = luoKKTutkinto(SuoritusTila.VALMIS, Some(LocalDate.of(2024, 6, 1)))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val synteettinen = luoKKSynteettinenOpiskeluoikeus(containsKKTutkinto = true, Set(tutkinto))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val result = ensikertalaisuusService.paatteleMenettamisenPeruste(
+      HENKILO_OID, leikkuriLocalDate, Seq.empty, Seq(synteettinen), Seq.empty, None)
+    assertEnsikertalainen(result)
+  }
+
+  /**
+   * Högskolan på Ålandin opiskeluoikeuden lisäksi toisen korkeakoulun opiskeluoikeus → OpiskeluoikeusAlkanut
+   */
+  @Test def testHogskolanPaAlandJaMuuOpiskeluoikeus(): Unit = {
+    val alandOo = luoKKOpiskeluoikeus(LocalDate.of(2020, 9, 1), LocalDate.of(2030, 12, 31), isTutkintoonJohtava = true)
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val muuOo = luoKKOpiskeluoikeus(LocalDate.of(2022, 9, 1), LocalDate.of(2030, 12, 31), isTutkintoonJohtava = true)
+    val result = ensikertalaisuusService.paatteleMenettamisenPeruste(
+      HENKILO_OID, leikkuriLocalDate, Seq(alandOo, muuOo), Seq.empty, Seq.empty, None)
+    assertEiEnsikertalainen(result, EnsikertalaisuusConstants.seliteOpiskeluoikeusAlkanut)
+    Assertions.assertEquals(LocalDate.of(2022, 9, 1), result.get.paivamaara)
+  }
+
+  /**
+   * Ratkaiseva tekijä on opiskeluoikeuden myöntäjä, ei tutkinnon: Högskolan på Ålandin myöntämäksi merkitty tutkinto
+   * toisen korkeakoulun opiskeluoikeudessa päättää ensikertalaisuuden → SuoritettuKkTutkinto
+   */
+  @Test def testHogskolanPaAlandTutkintoMuunKorkeakoulunOpiskeluoikeudessa(): Unit = {
+    val tutkinto = luoKKTutkinto(SuoritusTila.VALMIS, Some(LocalDate.of(2024, 6, 1)))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val oo = luoKKOpiskeluoikeus(LocalDate.of(2020, 9, 1), LocalDate.of(2024, 6, 1), isTutkintoonJohtava = true, Set(tutkinto))
+    val result = ensikertalaisuusService.paatteleMenettamisenPeruste(
+      HENKILO_OID, leikkuriLocalDate, Seq(oo), Seq.empty, Seq.empty, None)
+    assertEiEnsikertalainen(result, EnsikertalaisuusConstants.seliteSuoritettuKkTutkinto)
+  }
+
+  /**
+   * Ratkaiseva tekijä on opiskeluoikeuden myöntäjä, ei tutkinnon: muun korkeakoulun myöntämäksi merkitty tutkinto
+   * Högskolan på Ålandin opiskeluoikeudessa ei päätä ensikertalaisuutta
+   */
+  @Test def testMuunKorkeakoulunTutkintoHogskolanPaAlandOpiskeluoikeudessa(): Unit = {
+    val tutkinto = luoKKTutkinto(SuoritusTila.VALMIS, Some(LocalDate.of(2024, 6, 1)))
+    val oo = luoKKOpiskeluoikeus(LocalDate.of(2020, 9, 1), LocalDate.of(2024, 6, 1), isTutkintoonJohtava = true, Set(tutkinto))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val result = ensikertalaisuusService.paatteleMenettamisenPeruste(
+      HENKILO_OID, leikkuriLocalDate, Seq(oo), Seq.empty, Seq.empty, None)
+    assertEnsikertalainen(result)
+  }
+
+  /**
+   * Högskolan på Ålandin tutkinto ja VTS:n mukaan päättynyt ensikertalaisuus (muu vastaanotto) → KkVastaanotto
+   */
+  @Test def testHogskolanPaAlandTutkintoJaKkVastaanotto(): Unit = {
+    val tutkinto = luoKKTutkinto(SuoritusTila.VALMIS, Some(LocalDate.of(2024, 6, 1)))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val oo = luoKKOpiskeluoikeus(LocalDate.of(2020, 9, 1), LocalDate.of(2024, 6, 1), isTutkintoonJohtava = true, Set(tutkinto))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val vtsData = Seq(Ensikertalaisuus(HENKILO_OID, Some("2024-07-15T09:47:20Z")))
+    val result = ensikertalaisuusService.paatteleMenettamisenPeruste(
+      HENKILO_OID, leikkuriLocalDate, Seq(oo), Seq.empty, vtsData, None)
+    assertEiEnsikertalainen(result, EnsikertalaisuusConstants.seliteKkVastaanotto)
+  }
+
+  /**
+   * Hakemuksella ilmoitetusta tutkinnosta ei tiedetä korkeakoulua, joten se päättää ensikertalaisuuden
+   * vaikka VIRTA:ssa olisi vain Högskolan på Ålandin tutkinto → SuoritettuKkTutkintoHakemukselta
+   */
+  @Test def testHogskolanPaAlandTutkintoJaHakemuksenTutkintovuosi(): Unit = {
+    val tutkinto = luoKKTutkinto(SuoritusTila.VALMIS, Some(LocalDate.of(2024, 6, 1)))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val oo = luoKKOpiskeluoikeus(LocalDate.of(2020, 9, 1), LocalDate.of(2024, 6, 1), isTutkintoonJohtava = true, Set(tutkinto))
+      .copy(myontaja = YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
+    val result = ensikertalaisuusService.paatteleMenettamisenPeruste(
+      HENKILO_OID, leikkuriLocalDate, Seq(oo), Seq.empty, Seq.empty, Some(2024))
+    assertEiEnsikertalainen(result, EnsikertalaisuusConstants.seliteSuoritettuKkTutkintoHakemukselta)
   }
 }
