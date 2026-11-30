@@ -24,7 +24,7 @@ class KoodistoClient(environmentBaseUrl: String) {
   mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
   mapper.registerModule(DefaultScalaModule)
 
-  val asyncHttpClient = Dsl.asyncHttpClient()
+  val asyncHttpClient = Dsl.asyncHttpClient(Dsl.config().setHttp2Enabled(false))
 
   def haeKoodisto(koodisto: String): Future[Map[String, Koodi]] =
     fetch(environmentBaseUrl + s"/koodisto-service/rest/json/${koodisto}/koodi")
