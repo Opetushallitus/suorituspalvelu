@@ -24,19 +24,21 @@ class VTSClient(casClient: CasClient, environmentBaseUrl: String) {
 
   private val LOG = LoggerFactory.getLogger(classOf[VTSClient])
 
+  private val USER_AGENT = "suorituspalvelu"
+
   val mapper: ObjectMapper = new ObjectMapper()
   mapper.registerModule(DefaultScalaModule)
   mapper.configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
   def fetchVastaanotot(henkiloOid: String): Future[Option[Vastaanotot]] = {
-    val url = environmentBaseUrl + s"/valinta-tulos-service/ensikertalaisuus/$henkiloOid/historia"
+    val url = environmentBaseUrl + s"/valinta-tulos-service/auth/ensikertalaisuus/$henkiloOid/historia"
     doGet(url).map(resultOpt => resultOpt.map(result => {
       mapper.readValue(result, classOf[Vastaanotot])
     }))
   }
 
   def fetchEnsikertalaisuudet(henkiloOids: Seq[String]): Future[Seq[Ensikertalaisuus]] = {
-    val url = environmentBaseUrl + "/valinta-tulos-service/ensikertalaisuus?koulutuksenAlkamiskausi=2014S"
+    val url = environmentBaseUrl + "/valinta-tulos-service/auth/ensikertalaisuus?koulutuksenAlkamiskausi=2014S"
     doPost(url, henkiloOids).map(result => {
       val typeRef = new TypeReference[Seq[Ensikertalaisuus]] {}
       mapper.readValue(result, typeRef)
@@ -48,6 +50,7 @@ class VTSClient(casClient: CasClient, environmentBaseUrl: String) {
     val req = new RequestBuilder()
       .setMethod("POST")
       .setHeader("Content-Type", "application/json")
+      .setHeader("User-Agent", USER_AGENT)
       .setBody(mapper.writeValueAsString(body))
       .setUrl(url)
       .build()
@@ -76,6 +79,8 @@ class VTSClient(casClient: CasClient, environmentBaseUrl: String) {
     LOG.debug(s"haetaan, $url")
     val req = new RequestBuilder()
       .setMethod("GET")
+      // VTS vaatii User-Agent-otsakkeen lokittaakseen kutsun audit-lokiin
+      .setHeader("User-Agent", USER_AGENT)
       .setUrl(url)
       .build()
     try {
