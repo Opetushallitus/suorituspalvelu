@@ -46,17 +46,27 @@ object KoskiUtil {
       !KATSOMUSAINEET.exists(yhteinenAine => aineet.exists(oppimaaranAine => oppimaaranAine.koodi.arvo == yhteinenAine))
 
   def vaaditutYhteisetAineet(aineet: Seq[PerusopetuksenOppiaine]): List[String] =
-    case class KieliTilanne(onA1: Boolean = false, onA2: Boolean = false, onKotimainenA1TaiA2: Boolean = false)
+    case class KieliTilanne(
+      onA1: Boolean = false,
+      onA2: Boolean = false,
+      onKotimainenA1TaiA2: Boolean = false,
+      onKotimainenAOM: Boolean = false,
+      aidinkielet: Set[String] = Set.empty
+    )
 
     val tilanne = aineet.foldLeft(KieliTilanne()) { (tila, aine) =>
       val onKotimainen = aine.kieli.exists(kieli => kieli.arvo == "FI" || kieli.arvo == "SV")
       aine.koodi.arvo match
         case "A1" => tila.copy(onA1 = true, onKotimainenA1TaiA2 = tila.onKotimainenA1TaiA2 || onKotimainen)
         case "A2" => tila.copy(onA2 = true, onKotimainenA1TaiA2 = tila.onKotimainenA1TaiA2 || onKotimainen)
+        case "AOM" => tila.copy(onKotimainenAOM = tila.onKotimainenAOM || onKotimainen)
+        case "AI" => tila.copy(aidinkielet = tila.aidinkielet ++ aine.kieli.map(_.arvo))
         case _ => tila
     }
 
-    if (tilanne.onA1 && tilanne.onA2 && tilanne.onKotimainenA1TaiA2)
+    val molemmatKotimaisetAidinkielina = (tilanne.aidinkielet.contains("AI1") || tilanne.aidinkielet.contains("AI7")) && (tilanne.aidinkielet.contains("AI2") || tilanne.aidinkielet.contains("AI8"))
+
+    if (tilanne.onKotimainenAOM || molemmatKotimaisetAidinkielina || (tilanne.onA1 && tilanne.onA2 && tilanne.onKotimainenA1TaiA2))
       YHTEISET_AINEET.filterNot(_ == "B1")
     else
       YHTEISET_AINEET

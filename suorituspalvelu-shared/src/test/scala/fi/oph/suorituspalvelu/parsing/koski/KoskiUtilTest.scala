@@ -265,6 +265,46 @@ class KoskiUtilTest {
       aine("A2", Some("SV"))
     )))
 
+  @Test def testVaaditutYhteisetAineetKotimainenAOMPoistaaB1n(): Unit =
+    val ilmanB1 = KAIKKI_YHTEISET.filterNot(_ == "B1")
+
+    Assertions.assertEquals(ilmanB1, KoskiUtil.vaaditutYhteisetAineet(Seq(aine("AOM", Some("FI")))))
+    Assertions.assertEquals(ilmanB1, KoskiUtil.vaaditutYhteisetAineet(Seq(aine("AOM", Some("SV")))))
+
+  @Test def testVaaditutYhteisetAineetB1SailyyJosAOMEiOleKotimainen(): Unit =
+    Assertions.assertEquals(KAIKKI_YHTEISET, KoskiUtil.vaaditutYhteisetAineet(Seq(aine("AOM", Some("EN")))))
+    Assertions.assertEquals(KAIKKI_YHTEISET, KoskiUtil.vaaditutYhteisetAineet(Seq(aine("AOM"))))
+
+  @Test def testVaaditutYhteisetAineetMolemmatKotimaisetAidinkielinaPoistaaB1n(): Unit =
+    val ilmanB1 = KAIKKI_YHTEISET.filterNot(_ == "B1")
+
+    Assertions.assertEquals(ilmanB1, KoskiUtil.vaaditutYhteisetAineet(Seq(
+      aine("AI", Some("AI1")),
+      aine("AI", Some("AI2"))
+    )))
+    Assertions.assertEquals(ilmanB1, KoskiUtil.vaaditutYhteisetAineet(Seq(
+      aine("AI", Some("AI1")),
+      aine("AI", Some("AI8"))
+    )))
+    Assertions.assertEquals(ilmanB1, KoskiUtil.vaaditutYhteisetAineet(Seq(
+      aine("AI", Some("AI7")),
+      aine("AI", Some("AI2"))
+    )))
+    Assertions.assertEquals(ilmanB1, KoskiUtil.vaaditutYhteisetAineet(Seq(
+      aine("AI", Some("AI7")),
+      aine("AI", Some("AI8"))
+    )))
+
+  @Test def testVaaditutYhteisetAineetB1SailyyJosVainToinenKotimainenOnAidinkieli(): Unit =
+    Assertions.assertEquals(KAIKKI_YHTEISET, KoskiUtil.vaaditutYhteisetAineet(Seq(
+      aine("AI", Some("AI1")),
+      aine("AI", Some("AI7"))
+    )))
+    Assertions.assertEquals(KAIKKI_YHTEISET, KoskiUtil.vaaditutYhteisetAineet(Seq(
+      aine("AI", Some("AI2")),
+      aine("AI", Some("AI8"))
+    )))
+
   @Test def testYhteisenAineenArvosanaPuuttuuKaikkiAineetJaET(): Unit =
     Assertions.assertFalse(KoskiUtil.yhteisenAineenArvosanaPuuttuu(aineet(KAIKKI_YHTEISET :+ "ET" *)))
 
