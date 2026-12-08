@@ -103,6 +103,96 @@ class KoskiUtilTest {
       lahtokoulu1
     )))
 
+  @Test def testTarkastusnakymanLahtokouluAuthorizationsTammikuunLoppuRajaa(): Unit =
+    val lahtokoulu1 = Lahtokoulu(LocalDate.parse("2022-08-18"), Some(LocalDate.parse("2023-06-03")), "ensimmäinen", Some(2023), "9A", SuoritusTila.VALMIS, None, VUOSILUOKKA_9)
+    val lahtokoulu2 = Lahtokoulu(LocalDate.parse("2024-08-10"), None, "toinen", Some(2025), "TUVA", SuoritusTila.KESKEN, None, LahtokouluTyyppi.TUVA)
+
+    Assertions.assertEquals(Seq(
+      // ensimmäinen autorisaatio päättyy seuraavan vuoden tammikuun loppuun vaikka seuraava lähtökoulu alkaa vasta myöhemmin
+      LahtokouluAuthorization(lahtokoulu1.oppilaitosOid, lahtokoulu1.suorituksenAlku, Optional.of(LocalDate.parse("2024-02-01")), "9A", lahtokoulu1.suoritusTyyppi.toString),
+      // keskeneräisellä viimeisellä autorisaatiolla ei ole loppua
+      LahtokouluAuthorization(lahtokoulu2.oppilaitosOid, lahtokoulu2.suorituksenAlku, Optional.empty, "TUVA", lahtokoulu2.suoritusTyyppi.toString)
+    ), KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations(Seq(lahtokoulu1, lahtokoulu2)))
+
+    // hakemuspalvelulle palautettavassa jatkumossa ei ole aukkoja, eli ensimmäinen autorisaatio jatkuu seuraavan alkuun
+    Assertions.assertEquals(Seq(
+      LahtokouluAuthorization(lahtokoulu1.oppilaitosOid, lahtokoulu1.suorituksenAlku, Optional.of(lahtokoulu2.suorituksenAlku), "9A", lahtokoulu1.suoritusTyyppi.toString),
+      LahtokouluAuthorization(lahtokoulu2.oppilaitosOid, lahtokoulu2.suorituksenAlku, Optional.empty, "TUVA", lahtokoulu2.suoritusTyyppi.toString)
+    ), KoskiUtil.luoLahtokouluAuthorizations(Seq(lahtokoulu1, lahtokoulu2)))
+
+  @Test def testTarkastusnakymanLahtokouluAuthorizationsSamatPaivamaaratOvatRinnakkaisia(): Unit =
+    val lahtokoulu1 = Lahtokoulu(LocalDate.parse("2024-08-18"), None, "ensimmäinen", Some(2025), "9A", SuoritusTila.KESKEN, None, VUOSILUOKKA_9)
+    val lahtokoulu2 = Lahtokoulu(LocalDate.parse("2024-08-18"), None, "toinen", Some(2025), "TUVA", SuoritusTila.KESKEN, None, LahtokouluTyyppi.TUVA)
+
+    // lähtökoulut joilla on sama alku- ja loppupäivä eivät katkaise toisiaan, eikä lähdedatan järjestys vaikuta lopputulokseen
+    val odotettu = Set(
+      LahtokouluAuthorization(lahtokoulu1.oppilaitosOid, lahtokoulu1.suorituksenAlku, Optional.empty, "9A", lahtokoulu1.suoritusTyyppi.toString),
+      LahtokouluAuthorization(lahtokoulu2.oppilaitosOid, lahtokoulu2.suorituksenAlku, Optional.empty, "TUVA", lahtokoulu2.suoritusTyyppi.toString)
+    )
+    Assertions.assertEquals(odotettu, KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations(Seq(lahtokoulu1, lahtokoulu2)).toSet)
+    Assertions.assertEquals(odotettu, KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations(Seq(lahtokoulu2, lahtokoulu1)).toSet)
+
+  @Test def testTarkastusnakymanLahtokouluAuthorizationsLoppuEiEnnenAlkua(): Unit =
+    // esim. käsin syötetty suoritus jonka alkupäivä on syöttöpäivä ja loppupäivä aiempi valmistumispäivä
+    val lahtokoulu = Lahtokoulu(LocalDate.parse("2026-03-01"), Some(LocalDate.parse("2020-06-01")), "oppilaitos", Some(2026), "9A", SuoritusTila.VALMIS, None, VUOSILUOKKA_9)
+
+    Assertions.assertEquals(Seq(
+      LahtokouluAuthorization(lahtokoulu.oppilaitosOid, lahtokoulu.suorituksenAlku, Optional.of(lahtokoulu.suorituksenAlku), "9A", lahtokoulu.suoritusTyyppi.toString)
+    ), KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations(Seq(lahtokoulu)))
+
+  private def perusopetuksenOpiskeluoikeus(lahtokoulu: Lahtokoulu): Opiskeluoikeus =
+    PerusopetuksenOpiskeluoikeus(
+      tunniste = UUID.randomUUID(),
+      oid = None,
+      oppilaitosOid = lahtokoulu.oppilaitosOid,
+      suoritukset = Set(
+        PerusopetuksenOppimaara(
+          tunniste = UUID.randomUUID(),
+          versioTunniste = None,
+          oppilaitos = Oppilaitos(Kielistetty(None, None, None), lahtokoulu.oppilaitosOid),
+          luokka = None,
+          luokkaAste = None,
+          koskiTila = null,
+          supaTila = lahtokoulu.tila,
+          suoritusKieli = null,
+          koulusivistyskieli = Set.empty,
+          yksilollistaminen = None,
+          aloitusPaivamaara = Some(lahtokoulu.suorituksenAlku),
+          vahvistusPaivamaara = None,
+          keskeytysPaivamaara = None,
+          aineet = Seq.empty,
+          lahtokoulut = List(lahtokoulu),
+          syotetty = false,
+          vuosiluokkiinSitoutumatonOpetus = false
+        )
+      ),
+      lisatiedot = None,
+      tila = lahtokoulu.tila,
+      jaksot = List.empty
+    )
+
+  @Test def testOnkoVoimassaolevaLahtokouluOikeusKoulunVaihto(): Unit =
+    val vanha = "1.2.246.562.10.95136889433"
+    val uusi = "1.2.246.562.10.95136889434"
+    val opiskeluoikeudet = Set(
+      perusopetuksenOpiskeluoikeus(Lahtokoulu(LocalDate.parse("2024-08-18"), Some(LocalDate.parse("2024-10-01")), vanha, Some(2025), "9A", SuoritusTila.KESKEYTYNYT, None, VUOSILUOKKA_9)),
+      perusopetuksenOpiskeluoikeus(Lahtokoulu(LocalDate.parse("2024-10-01"), Some(LocalDate.parse("2025-05-31")), uusi, Some(2025), "9B", SuoritusTila.VALMIS, None, VUOSILUOKKA_9))
+    )
+
+    // vanhan koulun oikeus on voimassa uuden lähtökoulun alkamista edeltävään päivään
+    Assertions.assertTrue(KoskiUtil.onkoVoimassaolevaLahtokouluOikeus(LocalDate.parse("2024-09-30"), Set(vanha), opiskeluoikeudet))
+    // ja päättyy uuden lähtökoulun alkamispäivänä vaikka seuraavan vuoden tammikuun loppu ei ole vielä mennyt
+    Assertions.assertFalse(KoskiUtil.onkoVoimassaolevaLahtokouluOikeus(LocalDate.parse("2024-10-01"), Set(vanha), opiskeluoikeudet))
+    Assertions.assertFalse(KoskiUtil.onkoVoimassaolevaLahtokouluOikeus(LocalDate.parse("2024-12-01"), Set(vanha), opiskeluoikeudet))
+
+    // viimeisimmän lähtökoulun oikeus on voimassa päättymisvuotta seuraavan vuoden tammikuun loppuun
+    Assertions.assertTrue(KoskiUtil.onkoVoimassaolevaLahtokouluOikeus(LocalDate.parse("2024-12-01"), Set(uusi), opiskeluoikeudet))
+    Assertions.assertTrue(KoskiUtil.onkoVoimassaolevaLahtokouluOikeus(LocalDate.parse("2026-01-31"), Set(uusi), opiskeluoikeudet))
+    Assertions.assertFalse(KoskiUtil.onkoVoimassaolevaLahtokouluOikeus(LocalDate.parse("2026-02-01"), Set(uusi), opiskeluoikeudet))
+
+    // muilla oppilaitoksilla ei ole oikeutta
+    Assertions.assertFalse(KoskiUtil.onkoVoimassaolevaLahtokouluOikeus(LocalDate.parse("2024-12-01"), Set("1.2.246.562.10.00000000001"), opiskeluoikeudet))
+
   private val tunnetutOppiaineet: Set[String] = Set("AI", "MA", "HI", "LI", "A1", "A2", "B1", "B2")
 
   private val oppiaineKoodistoProvider: KoodistoProvider = new KoodistoProvider {

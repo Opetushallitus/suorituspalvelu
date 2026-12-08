@@ -1,7 +1,7 @@
 package fi.oph.suorituspalvelu.service
 
 import fi.oph.suorituspalvelu.business.LahtokouluTyyppi.SUPAN_KAYTTOLIITTYMASSA_NAYTETTAVAT
-import fi.oph.suorituspalvelu.business.KantaOperaatiot
+import fi.oph.suorituspalvelu.business.{KantaOperaatiot, LahtokoulunOppilas}
 import fi.oph.suorituspalvelu.integration.client.{AtaruPermissionRequest, HakemuspalveluClientImpl, RetryConfig, VTSClient, VanhaTarjontaClient, Vastaanotot}
 import fi.oph.suorituspalvelu.integration.{OnrIntegration, OnrMasterHenkilo}
 import fi.oph.suorituspalvelu.parsing.OpiskeluoikeusParsingService
@@ -194,13 +194,59 @@ class UIService {
     kantaOperaatiot.haeLuokat(paivamaara, oppilaitosOid, valmistumisVuosi, Some(SUPAN_KAYTTOLIITTYMASSA_NAYTETTAVAT))
   }
 
+  /**
+   * Kantahaku katkaisee lähtökoulun näkyvyyden vain samalle henkilö-oidille tallennetun seuraavan lähtökoulun perusteella
+   * (ks. [[KantaOperaatiot.haeLahtokoulunOppilaat]]). Tässä haetaan listan henkilöille aliakset ONR:stä, ja poistetaan
+   * listalta ne joiden näkyvyys oppilaitokselle on päättynyt toiselle oidille tallennetun lähtökoulun alkamiseen. Päättely
+   * tehdään samalla säännöllä kuin henkilökohtaisessa tarkistuksessa
+   * (ks. [[KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations]]).
+   *
+   * HUOM: Rajaimet (vuodet, luokat) eivät huomioi aliaksia, joten rajain voi harvinaisessa tapauksessa tarjota vuoden tai
+   * luokan jonka listalta henkilö on tässä poistettu.
+   */
+  private def poistaAliaksenLahtokouluunPaattyneet(ajanhetki: LocalDate, oppilaitos: String, oppilaat: Set[LahtokoulunOppilas]): Set[LahtokoulunOppilas] = {
+    // jos aliaksia ei ole, kantahaku on jo tehnyt katkaisun
+    val aliaksellistenOidit = if (oppilaat.isEmpty) Map.empty[String, Set[String]] else {
+      // Jos aliasten haku epäonnistuu, koko listan haku epäonnistuu. Listaa ei tarkoituksella näytetä suodattamatta,
+      // eikä sitä voitaisi muutenkaan näyttää koska myös henkilöiden nimet haetaan ONR:stä.
+      val aliakset = Await.result(onrIntegration.getAliasesForPersonOids(oppilaat.map(_.henkiloOid)), 30.seconds).allOidsByQueriedOids
+      oppilaat.map(_.henkiloOid)
+        .map(oid => oid -> (aliakset.getOrElse(oid, Set.empty) + oid))
+        .filter((_, oidit) => oidit.size > 1).toMap
+    }
+
+    if (aliaksellistenOidit.isEmpty)
+      oppilaat
+    else {
+      val lahtokoulut = kantaOperaatiot.haeLahtokoulutHenkiloittain(aliaksellistenOidit.values.flatten.toSet)
+      oppilaat.filter(oppilas => aliaksellistenOidit.get(oppilas.henkiloOid).forall(oidit => {
+        val henkilonLahtokoulut = oidit.flatMap(oid => lahtokoulut.getOrElse(oid, Set.empty))
+        // tarkastellaan nimenomaan sitä lähtökoulua jonka perusteella henkilö on listalla, jotta haun rajaukset
+        // (vuosi, luokka, tyyppi, kesken, arvosanaPuuttuu) pätevät myös aliasten huomioinnin jälkeen
+        KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations(henkilonLahtokoulut.toSeq).exists(a =>
+          a.oppilaitosOid == oppilaitos &&
+            a.alkuPaivamaara == oppilas.suorituksenAlku &&
+            a.tyyppi == oppilas.suoritusTyyppi.toString &&
+            oppilas.luokka.forall(l => l == a.luokka) &&
+            a.loppuPaivamaara.toScala.forall(loppu => loppu.isAfter(ajanhetki))) // loppupäivä on ei-inklusiivinen
+      }))
+    }
+  }
+
   def haeOhjattavat(ajanhetki: Option[LocalDate], oppilaitos: String, valmistumisVuosi: Int, luokka: Option[String], kesken: Boolean, yhteistenArvosanaPuuttuu: Boolean): Seq[Oppija] = {
-    val oppijaLuokat = kantaOperaatiot.haeLahtokoulunOppilaat(ajanhetki, oppilaitos, Some(valmistumisVuosi), luokka, kesken, yhteistenArvosanaPuuttuu, SUPAN_KAYTTOLIITTYMASSA_NAYTETTAVAT)
-    val oppijaOids = oppijaLuokat.map(_._1)
+    val kannanOppilaat = kantaOperaatiot.haeLahtokoulunOppilaidenLahtokoulut(ajanhetki, oppilaitos, Some(valmistumisVuosi), luokka, kesken, yhteistenArvosanaPuuttuu, SUPAN_KAYTTOLIITTYMASSA_NAYTETTAVAT)
+    val kannanOppijaOids = kannanOppilaat.map(_.henkiloOid)
+    // Perustietojen haku käynnistetään tarkoituksella ennen aliasten perusteella tehtävää suodatusta, jotta ONR-kutsut
+    // (perustiedot ja aliakset) tehdään rinnakkain. Suodatuksessa poistetut henkilöt pudotetaan tuloksesta alla.
+    val perustiedot = onrIntegration.getPerustiedotByPersonOids(kannanOppijaOids)
+
+    val oppijaLuokat = ajanhetki.map(pvm => poistaAliaksenLahtokouluunPaattyneet(pvm, oppilaitos, kannanOppilaat)).getOrElse(kannanOppilaat)
+      .map(oppilas => (oppilas.henkiloOid, oppilas.luokka))
+    val poistetutOids = kannanOppijaOids -- oppijaLuokat.map(_._1)
     val luokatMap = oppijaLuokat.toMap
 
-    val r = onrIntegration.getPerustiedotByPersonOids(oppijaOids)
-      .map(perustiedot => perustiedot.flatMap(henkilo => {
+    val r = perustiedot
+      .map(perustiedot => perustiedot.filterNot(henkilo => poistetutOids.contains(henkilo.oidHenkilo)).flatMap(henkilo => {
         val luokat = luokatMap.get(henkilo.oidHenkilo).flatMap(l => l.map(l => Set(l))).getOrElse(Set.empty)
         Some(Oppija(henkilo.oidHenkilo, henkilo.hetu.toJava, henkilo.etunimet.toJava, henkilo.sukunimi.toJava, luokat.asJava))
       }))
@@ -277,7 +323,7 @@ class UIService {
       val lahettajaOikeusOrganisaatiot = securityOperaatiot.getAuthorization(Set(SecurityConstants.SECURITY_ROOLI_OPPIJOIDEN_KATSELIJA), organisaatioProvider).oikeudellisetOrganisaatiot
       lahettajaOikeusOrganisaatiot.nonEmpty && Await.result(aliases.map(allOids => {
         val opiskeluoikeudet = allOids.flatMap(oppijaNumero => this.opiskeluoikeusParsingService.haeSuoritukset(oppijaNumero, useKoskiSkipTable = false).values.toSet.flatten)
-        KoskiUtil.onkoJokinLahtokoulu(LocalDate.now, Some(lahettajaOikeusOrganisaatiot), None, opiskeluoikeudet)
+        KoskiUtil.onkoVoimassaolevaLahtokouluOikeus(LocalDate.now, lahettajaOikeusOrganisaatiot, opiskeluoikeudet)
       }), 30.seconds)
 
     securityOperaatiot.onRekisterinpitaja() || hasHakijaKatseluoikeus() || hasOrganisaatioKatseluoikeus()

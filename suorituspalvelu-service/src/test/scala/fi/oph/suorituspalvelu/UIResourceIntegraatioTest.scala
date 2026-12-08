@@ -640,6 +640,8 @@ class UIResourceIntegraatioTest extends BaseIntegraatioTesti {
     val onrPerustiedot = OnrHenkiloPerustiedot(hakusanaOppijanumero, Some(etunimet), Some(sukunimi), Some(hetu))
     Mockito.when(onrIntegration.getPerustiedotByPersonOids(eqTo(Set(hakusanaOppijanumero)))(any[RetryConfig]()))
       .thenReturn(Future.successful(Seq(onrPerustiedot)))
+    Mockito.when(onrIntegration.getAliasesForPersonOids(eqTo(Set(hakusanaOppijanumero)))(any[RetryConfig]()))
+      .thenReturn(Future.successful(PersonOidsWithAliases(Map(hakusanaOppijanumero -> Set(hakusanaOppijanumero)))))
 
     // mockataan organisaatiopalvelun vastaus
     val organisaatio = Organisaatio(oppilaitosOid, OrganisaatioNimi("org nimi", "org namn", "org name"), None, Seq.empty, Seq.empty)
@@ -694,6 +696,95 @@ class UIResourceIntegraatioTest extends BaseIntegraatioTesti {
       ApiConstants.UI_OPPILAITOS_HAKU_VUOSI_PARAM_NAME -> valmistumisvuosi.toString,
       ApiConstants.UI_OPPILAITOS_HAKU_LUOKKA_PARAM_NAME -> null,
     ), auditLogEntry.target)
+
+  @WithMockUser(value = "kayttaja", authorities = Array(ROOLI_ORGANISAATION_1_2_246_562_10_52320123196_KATSELIJA))
+  @Test def testHaeOppilaitoksenOppijatAliaksenLahtokouluKatkaisee(): Unit =
+    val oppijanumero = "1.2.246.562.24.21583363334"
+    val aliasOppijanumero = "1.2.246.562.24.21583363335"
+    val oppilaitosOid = "1.2.246.562.10.52320123196"
+    val uusiOppilaitosOid = "1.2.246.562.10.52320123197"
+    val valmistumisvuosi = LocalDate.now.getYear
+    val vaihtoPaiva = LocalDate.now.minusDays(10)
+
+    val onrPerustiedot = OnrHenkiloPerustiedot(oppijanumero, Some("Teppo Hemmo"), Some("Testinen"), Some("123456-789A"))
+    Mockito.when(onrIntegration.getPerustiedotByPersonOids(eqTo(Set(oppijanumero)))(any[RetryConfig]()))
+      .thenReturn(Future.successful(Seq(onrPerustiedot)))
+
+    val organisaatio = Organisaatio(oppilaitosOid, OrganisaatioNimi("org nimi", "org namn", "org name"), None, Seq.empty, Seq.empty)
+    Mockito.when(organisaatioProvider.haeOrganisaationTiedot(oppilaitosOid)).thenReturn(Some(organisaatio))
+
+    // henkilö on keskeyttänyt oppilaitoksessa, ja aloittanut uudessa oppilaitoksessa niin että uusi lähtökoulu on tallennettu eri oidille
+    val versio = kantaOperaatiot.tallennaJarjestelmaVersio(oppijanumero, Lahdejarjestelma.KOSKI, Seq.empty, Seq.empty, Instant.now(), "1.2.3", Some(1))
+    kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(versio.get, Set.empty, Seq(
+      Lahtokoulu(vaihtoPaiva.minusMonths(2), Some(vaihtoPaiva), oppilaitosOid, Some(valmistumisvuosi), "9A", SuoritusTila.KESKEYTYNYT, None, VUOSILUOKKA_9)), ParserVersions.KOSKI)
+    val aliasVersio = kantaOperaatiot.tallennaJarjestelmaVersio(aliasOppijanumero, Lahdejarjestelma.KOSKI, Seq.empty, Seq.empty, Instant.now(), "1.2.4", Some(1))
+    kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(aliasVersio.get, Set.empty, Seq(
+      Lahtokoulu(vaihtoPaiva, None, uusiOppilaitosOid, Some(valmistumisvuosi), "9B", SuoritusTila.KESKEN, None, VUOSILUOKKA_9)), ParserVersions.KOSKI)
+
+    def haeOppijat(): OppijanHakuSuccessResponse =
+      val result = mvc.perform(MockMvcRequestBuilders
+          .get(ApiConstants.UI_OPPILAITOS_HAKU_PATH + "?oppilaitos={oppilaitos}&vuosi={vuosi}", oppilaitosOid, valmistumisvuosi))
+        .andExpect(status().isOk)
+        .andReturn()
+      objectMapper.readValue(result.getResponse.getContentAsString(Charset.forName("UTF-8")), classOf[OppijanHakuSuccessResponse])
+
+    // jos ONR ei tunne aliasta, henkilö näkyy vanhan oppilaitoksen listalla jälkitarkastelun perusteella
+    Mockito.when(onrIntegration.getAliasesForPersonOids(eqTo(Set(oppijanumero)))(any[RetryConfig]()))
+      .thenReturn(Future.successful(PersonOidsWithAliases(Map(oppijanumero -> Set(oppijanumero)))))
+    Assertions.assertEquals(1, haeOppijat().oppijat.size)
+
+    // kun alias tunnetaan, aliakselle tallennettu uusi lähtökoulu katkaisee näkyvyyden
+    Mockito.when(onrIntegration.getAliasesForPersonOids(eqTo(Set(oppijanumero)))(any[RetryConfig]()))
+      .thenReturn(Future.successful(PersonOidsWithAliases(Map(oppijanumero -> Set(oppijanumero, aliasOppijanumero)))))
+    Assertions.assertEquals(0, haeOppijat().oppijat.size)
+
+    // jos aliasten haku epäonnistuu, listaa ei palauteta suodattamatta
+    Mockito.when(onrIntegration.getAliasesForPersonOids(eqTo(Set(oppijanumero)))(any[RetryConfig]()))
+      .thenReturn(Future.failed(new RuntimeException("ONR ei vastaa")))
+    mvc.perform(MockMvcRequestBuilders
+        .get(ApiConstants.UI_OPPILAITOS_HAKU_PATH + "?oppilaitos={oppilaitos}&vuosi={vuosi}", oppilaitosOid, valmistumisvuosi))
+      .andExpect(status().isInternalServerError)
+
+  @WithMockUser(value = "kayttaja", authorities = Array(ROOLI_ORGANISAATION_1_2_246_562_10_52320123196_KATSELIJA))
+  @Test def testHaeOppilaitoksenOppijatAliaksenUusiLahtokouluEiPalautaVanhaa(): Unit =
+    val oppijanumero = "1.2.246.562.24.21583363334"
+    val aliasOppijanumero = "1.2.246.562.24.21583363335"
+    val oppilaitosOid = "1.2.246.562.10.52320123196"
+    val toinenOppilaitosOid = "1.2.246.562.10.52320123197"
+    val nyt = LocalDate.now
+    val vuosi = nyt.getYear
+
+    val organisaatio = Organisaatio(oppilaitosOid, OrganisaatioNimi("org nimi", "org namn", "org name"), None, Seq.empty, Seq.empty)
+    Mockito.when(organisaatioProvider.haeOrganisaationTiedot(oppilaitosOid)).thenReturn(Some(organisaatio))
+
+    // henkilön ysiluokka oppilaitoksessa on päättynyt
+    val versio = kantaOperaatiot.tallennaJarjestelmaVersio(oppijanumero, Lahdejarjestelma.KOSKI, Seq.empty, Seq.empty, Instant.now(), "1.2.3", Some(1))
+    kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(versio.get, Set.empty, Seq(
+      Lahtokoulu(nyt.minusMonths(10), Some(nyt.minusDays(20)), oppilaitosOid, Some(vuosi), "9A", SuoritusTila.KESKEYTYNYT, None, VUOSILUOKKA_9)), ParserVersions.KOSKI)
+    // aliakselle on tallennettu lähtökoulu toisessa oppilaitoksessa, ja sen jälkeen uusi samanniminen luokka alkuperäisessä oppilaitoksessa
+    val aliasVersio = kantaOperaatiot.tallennaJarjestelmaVersio(aliasOppijanumero, Lahdejarjestelma.KOSKI, Seq.empty, Seq.empty, Instant.now(), "1.2.4", Some(1))
+    kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(aliasVersio.get, Set.empty, Seq(
+      Lahtokoulu(nyt.minusDays(15), Some(nyt.minusDays(10)), toinenOppilaitosOid, Some(vuosi), "9B", SuoritusTila.KESKEYTYNYT, None, VUOSILUOKKA_9),
+      Lahtokoulu(nyt.minusDays(5), None, oppilaitosOid, Some(vuosi + 1), "9A", SuoritusTila.KESKEN, None, VUOSILUOKKA_9)), ParserVersions.KOSKI)
+
+    val kaikkiOidit = Set(oppijanumero, aliasOppijanumero)
+    Mockito.when(onrIntegration.getAliasesForPersonOids(eqTo(kaikkiOidit))(any[RetryConfig]()))
+      .thenReturn(Future.successful(PersonOidsWithAliases(Map(oppijanumero -> kaikkiOidit, aliasOppijanumero -> kaikkiOidit))))
+    // perustiedot haetaan kaikille kantahaun palauttamille oideille, myös suodatuksessa poistettavalle
+    Mockito.when(onrIntegration.getPerustiedotByPersonOids(eqTo(kaikkiOidit))(any[RetryConfig]()))
+      .thenReturn(Future.successful(Seq(
+        OnrHenkiloPerustiedot(oppijanumero, Some("Teppo Hemmo"), Some("Testinen"), Some("123456-789A")),
+        OnrHenkiloPerustiedot(aliasOppijanumero, Some("Teppo Hemmo"), Some("Testinen"), Some("123456-789A")))))
+
+    val result = mvc.perform(MockMvcRequestBuilders
+        .get(ApiConstants.UI_OPPILAITOS_HAKU_PATH + "?oppilaitos={oppilaitos}&vuosi={vuosi}", oppilaitosOid, vuosi))
+      .andExpect(status().isOk)
+      .andReturn()
+    val oppijat = objectMapper.readValue(result.getResponse.getContentAsString(Charset.forName("UTF-8")), classOf[OppijanHakuSuccessResponse]).oppijat.asScala
+
+    // henkilö on listalla vain voimassa olevan lähtökoulun perusteella. Päättynyt lähtökoulu ei palaa listalle vaikka
+    // aliaksen uusi lähtökoulu on samassa oppilaitoksessa ja samalla luokalla.
+    Assertions.assertEquals(Set(aliasOppijanumero), oppijat.map(_.oppijaNumero).toSet)
 
   /*
    * Integraatiotestit oppijan tietojen haulle
