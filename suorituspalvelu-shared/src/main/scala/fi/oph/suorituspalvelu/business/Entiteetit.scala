@@ -377,6 +377,16 @@ case class Lahtokoulu(
   suoritusTyyppi: LahtokouluTyyppi
 )
 
+/**
+ * Oppilaitoksen oppilaslistan osuma, ja tiedot joilla osuman perusteena oleva lähtökoulu voidaan yksilöidä.
+ */
+case class LahtokoulunOppilas(
+  henkiloOid: String,
+  luokka: Option[String],
+  suorituksenAlku: LocalDate,
+  suoritusTyyppi: LahtokouluTyyppi
+)
+
 object PerusopetuksenYksilollistaminen {
   def fromIntValue(value: Int): PerusopetuksenYksilollistaminen = value match {
     case 1 => EI_YKSILOLLISTETTY
