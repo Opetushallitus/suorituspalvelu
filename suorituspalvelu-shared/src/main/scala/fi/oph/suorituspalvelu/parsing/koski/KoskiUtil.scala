@@ -85,6 +85,10 @@ object KoskiUtil {
    * - jos ajallisesti seuraavaa oikeutta ei ole, oikeus päättyy seuraavan vuoden tammikuun loppuun
    * - jos suoritus on kesken päättymispäivää ei ole määritelty
    *
+   * HUOM: Tämä on hakemuspalvelulle palautettava jatkumo, jossa peräkkäisten oikeuksien väliin ei jää aukkoja: oikeus
+   * jatkuu seuraavan alkuun vaikka suorituksen päättymisvuotta seuraavan vuoden tammikuun loppu olisi jo mennyt.
+   * Tarkastusnäkymän oikeudet luodaan erikseen, ks. [[luoTarkastusnakymanLahtokouluAuthorizations]].
+   *
    * @param lahtokoulut lähtökoulutiedot joiden perusteella oikeudet luodaan
    * @return
    */
@@ -104,12 +108,60 @@ object KoskiUtil {
     }
 
   /**
-   * Kertoo löytyykö suorituksista kriteerit täyttäviä lähtökouluja. Tätä tietoa käytetään ratkaisemaan:
-   *  - Onko lähettävän katselijalla oikeus nähdä henkilön suoritukset SUPAssa
-   *  - Pitääkö Muuttuneet KOSKI-tiedot päivittää SUPAan (lähtökohta on että jos henkilön tiedot näkyvät tarkastus-
-   *    näkymässä niin pitää päivittää). Samaa päättelyä käytetään siis siihen saako suoritukset nähdä SUPAssa ja
-   *    päivitetäänkö suoritustieto. Jos tätä halutaan muuttaa niin asiaa kannattaa harkita ainakin kahdesti. Tilanne
-   *    jossa tiedot näkyvät mutta eivät päivity voi aiheuttaa jonkinmoista sekaannusta.
+   * Luo lähtökoulutietojen perusteella oikeudet joiden perusteella lähettävän katselija näkee henkilön tarkastusnäkymässä.
+   * Sääntö on muuten sama kuin hakemuspalvelulle palautettavassa jatkumossa (ks. [[luoLahtokouluAuthorizations]]), mutta:
+   * - oikeus päättyy viimeistään suorituksen päättymisvuotta seuraavan vuoden tammikuun loppuun, vaikka ajallisesti
+   *   seuraava lähtökoulu alkaisi vasta tämän jälkeen (oikeuksien väliin voi siis jäädä aukko)
+   * - ajallisesti seuraava on ensimmäinen lähtökoulu jonka (alkupäivä, loppupäivä) on aidosti myöhempi. Lähtökoulut joilla
+   *   on sama alku- ja loppupäivä ovat siis rinnakkaisia eivätkä katkaise toisiaan (lopputulos ei riipu lähdedatan
+   *   järjestyksestä)
+   * - loppupäivä ei koskaan ole ennen alkupäivää
+   *
+   * HUOM: Sama sääntö on toteutettu myös kantakyselynä, ks. KantaOperaatiot.haeLahtokoulunOppilaat. Jos sääntöä muutetaan,
+   * molemmat pitää muuttaa.
+   *
+   * @param lahtokoulut lähtökoulutiedot joiden perusteella oikeudet luodaan
+   */
+  def luoTarkastusnakymanLahtokouluAuthorizations(lahtokoulut: Seq[Lahtokoulu]): Seq[LahtokouluAuthorization] = {
+    def loppu(l: Lahtokoulu): LocalDate = l.suorituksenLoppu.getOrElse(LocalDate.MAX)
+    def onMyohempi(a: Lahtokoulu, b: Lahtokoulu): Boolean =
+      a.suorituksenAlku.isAfter(b.suorituksenAlku) || (a.suorituksenAlku.isEqual(b.suorituksenAlku) && loppu(a).isAfter(loppu(b)))
+
+    val aikajarjestetyt = lahtokoulut.sortBy(l => (l.suorituksenAlku, loppu(l)))
+    aikajarjestetyt.map(curr => {
+      // jälkitarkastelu päättyy suorituksen päättymisvuotta seuraavan vuoden tammikuun loppuun (loppupäivä ei-inklusiivinen)
+      val jalkitarkastelunLoppu = curr.suorituksenLoppu.map(currLoppu => LocalDate.of(currLoppu.getYear + 1, 2, 1))
+      val seuraavanAlku = aikajarjestetyt.find(l => onMyohempi(l, curr)).map(n => n.suorituksenAlku)
+      val loppuPaivamaara = (jalkitarkastelunLoppu ++ seuraavanAlku).minOption
+        .map(l => if (l.isBefore(curr.suorituksenAlku)) curr.suorituksenAlku else l)
+      LahtokouluAuthorization(curr.oppilaitosOid, curr.suorituksenAlku, loppuPaivamaara.toJava, curr.luokka, curr.suoritusTyyppi.toString)
+    })
+  }
+
+  /**
+   * Kertoo onko jollakin annetuista oppilaitoksista ajanhetkellä voimassa oleva lähtökouluun perustuva oikeus tarkastella
+   * henkilön tietoja tarkastusnäkymässä. Päättely tehdään tarkastusnäkymän säännöllä
+   * (ks. [[luoTarkastusnakymanLahtokouluAuthorizations]]), eli oikeus päättyy heti kun henkilön ajallisesti seuraava
+   * lähtökoulu alkaa, ja viimeistään suorituksen päättymisvuotta seuraavan vuoden tammikuun loppuun.
+   *
+   * @param ajanhetki         Ajanhetki jolloin tarkastelu suoritetaan
+   * @param oppilaitosOids    Oppilaitokset joiden oikeuksia tarkastellaan
+   * @param opiskeluoikeudet  Suoritustiedot joista lähtökoulut haetaan (kaikkien henkilön aliasten suoritukset)
+   */
+  def onkoVoimassaolevaLahtokouluOikeus(ajanhetki: LocalDate, oppilaitosOids: Set[String], opiskeluoikeudet: Set[Opiskeluoikeus]): Boolean =
+    luoTarkastusnakymanLahtokouluAuthorizations(getLahtokouluMetadata(opiskeluoikeudet)).exists(a =>
+      oppilaitosOids.contains(a.oppilaitosOid) &&
+        // loppupäivä on ei-inklusiivinen
+        a.loppuPaivamaara.toScala.forall(loppu => loppu.isAfter(ajanhetki)))
+
+  /**
+   * Kertoo löytyykö suorituksista kriteerit täyttäviä lähtökouluja. Tätä tietoa käytetään ratkaisemaan pitääkö
+   * muuttuneet KOSKI-tiedot päivittää SUPAan (lähtökohta on että jos henkilön tiedot näkyvät tarkastusnäkymässä niin
+   * pitää päivittää).
+   *
+   * HUOM: Lähettävän katselijan katseluoikeus ratkaistaan erikseen (ks. [[onkoVoimassaolevaLahtokouluOikeus]]), ja se
+   * päättyy heti kun henkilön seuraava lähtökoulu alkaa. Tämä päättely on siis tarkoituksella väljempi: tiedot
+   * päivittyvät aina kun ne näkyvät jollekin, mutta päivittyminen ei katkea lähtökoulun vaihtuessa.
    *
    * @param ajanhetki         Ajanhetki jolloin tarkastelu suoritetaan, ts. onko tällä ajanhetkellä kriteerit (oppilaitos, tyyppi)
    *                          täyttäviä lähtökouluja (eri asia kuin suoritustietojen ajanhetki). Periaatteena on että
