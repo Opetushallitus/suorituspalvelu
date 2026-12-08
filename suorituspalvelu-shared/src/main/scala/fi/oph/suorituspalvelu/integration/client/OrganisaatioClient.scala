@@ -26,7 +26,7 @@ class OrganisaatioClient(environmentBaseUrl: String) {
   mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
   mapper.registerModule(DefaultScalaModule)
 
-  val asyncHttpClient = Dsl.asyncHttpClient()
+  val asyncHttpClient = Dsl.asyncHttpClient(Dsl.config().setHttp2Enabled(false))
 
   // Haetaan myös lakkautetut, jotta käsin syötettäviä suorituksia voi lisätä myös niille. Suodatus tehdään OrganisaatioProviderissa.
   def haeHierarkia(): Future[Seq[HierarkiaOrganisaatio]] = {
