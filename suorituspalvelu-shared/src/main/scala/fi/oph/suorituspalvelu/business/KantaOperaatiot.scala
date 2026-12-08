@@ -481,9 +481,33 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
       if (nykyhetki.getMonthValue >= 8) nykyhetki.getYear + 1
       else nykyhetki.getYear
 
+    // Lähtökoulun näkyvyys päättyy heti kun henkilön ajallisesti seuraava lähtökoulu (mikä tahansa oppilaitos ja tyyppi) on
+    // alkanut, ks. KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations. Ehto lisätään vain kun tulokset rajataan ohjattavuuden
+    // mukaan, ja ylätason AND-ehtona jotta kyselyoptimoija voi toteuttaa sen anti-joinina.
+    //
+    // Katkaisu huomioi vain samalle henkilö-oidille tallennetut lähtökoulut. Aliaksia ei tietoisesti haeta ONR:stä:
+    //  - Aliakset ovat vain ONR:ssä, joten ne pitäisi hakea koko oppilaitoksen henkilöille jokaisella rajainten
+    //    (vuodet, luokat) ja listan latauksella, tai synkronoida kantaan.
+    //  - Jos aliakset huomioitaisiin vain henkilölistassa, rajaimet ja lista päätyisivät keskenään ristiriitaan
+    //    (rajain tarjoaisi luokan jonka lista on tyhjä).
+    //  - Puutteen vaikutus on pieni: jos seuraava lähtökoulu on tallennettu eri oidille, henkilö näkyy edellisen koulun
+    //    listalla kuten ennenkin (enintään seuraavan vuoden tammikuun loppuun), mutta tietoja ei pääse avaamaan koska
+    //    henkilökohtainen tarkistus (KoskiUtil.onkoVoimassaolevaLahtokouluOikeus) huomioi aliakset.
+    val seuraavaEiAlkanut =
+      if (rajaaOhjattavuudenMukaan)
+        sql"""
+          AND NOT EXISTS (
+            SELECT 1 FROM lahtokoulut seuraava
+            WHERE seuraava.henkilo_oid=l.henkilo_oid
+            AND (seuraava.suorituksen_alku, COALESCE(seuraava.suorituksen_loppu, 'infinity'::date)) > (l.suorituksen_alku, COALESCE(l.suorituksen_loppu, 'infinity'::date))
+            AND seuraava.suorituksen_alku <= ${nykyhetki.toString}::date
+          )"""
+      else sql""
+
     sql"""
         WITH
-        -- Muodostetaan oppilaslistojen vuosirajaukset ja valinnainen ohjattavuuden näkyvyysraja.
+        -- Muodostetaan oppilaslistojen vuosirajaukset ja valinnainen ohjattavuuden näkyvyysraja, ts. päättymispäivää
+        -- seuraavan vuoden tammikuun loppuun, tai siihen asti kun henkilön seuraava lähtökoulu alkaa.
         henkilot_loppu AS NOT MATERIALIZED (
           SELECT
             henkilo_oid,
@@ -509,27 +533,36 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
               WHEN suorituksen_loppu IS NULL THEN 'infinity'::date
               ELSE (SELECT DATE_TRUNC('year', suorituksen_loppu) + INTERVAL '1 year 1 months') -- ohjausvastuun loppua seuraavan vuoden tammikuun loppu
             END as loppu
-          FROM lahtokoulut
+          FROM lahtokoulut l
           WHERE oppilaitos_oid=$oppilaitosOid
           AND (${luokka.isEmpty} OR luokka=${luokka.getOrElse("")})
           AND (${!kesken} OR (tila=${SuoritusTila.KESKEN.toString} AND suoritustyyppi=${LahtokouluTyyppi.VUOSILUOKKA_9.toString})) -- kesken-vipu tehty opoja varten => näytetään vain ysejä
           AND (${!arvosanaPuuttuu} OR (arvosanapuuttuu AND tila=${SuoritusTila.VALMIS.toString} AND suoritustyyppi=${LahtokouluTyyppi.VUOSILUOKKA_9.toString})) -- arvosanaPuuttuu-vipu tehty opoja varten => näytetään vain ysejä
-          AND (${lahtokouluTyypit.isEmpty} OR suoritustyyppi = ANY(ARRAY[#${lahtokouluTyypit.map(_.map(p => s"'$p'").mkString(",")).getOrElse("")}]::varchar[]))
+          AND (${lahtokouluTyypit.isEmpty} OR suoritustyyppi = ANY(ARRAY[#${lahtokouluTyypit.map(_.map(p => s"'$p'").mkString(",")).getOrElse("")}]::varchar[]))""".concat(seuraavaEiAlkanut).concat(sql"""
         )
         -- Haetaan oppilaitoksen oppilaat vuosi- ja muiden rajausten perusteella.
         SELECT henkilo_oid, luokka, vuodet
         FROM henkilot_loppu
         WHERE (${!rajaaOhjattavuudenMukaan} OR loppu > ${nykyhetki.toString}::date)
           AND (${valmistumisVuosi.isEmpty} OR vuodet @> ARRAY[#${valmistumisVuosi.getOrElse(0)}])
-       """
+       """)
   }
 
   /**
    * Palauttaa oppilaitoksen oppilaat valmistumisvuoden ja muiden hakurajausten perusteella.
    * Keskeneräisen ysiluokan arvioitu valmistumisvuosi määräytyy nykyhetken lukuvuodesta:
    * ennen elokuuta kuluva vuosi, elokuusta alkaen seuraava vuosi.
-   * Jos ohjattavuusrajaus on käytössä, päättyneiden suoritusten jälkitarkastelu sallitaan
-   * päättymisvuotta seuraavan tammikuun loppuun. Uuden suorituksen alkaminen ei päätä jälkitarkastelua.
+   *
+   * Jos ohjattavuusrajaus on käytössä, palautetaan vain henkilöt jotka lähettävien katselijalla on oikeus nähdä
+   * tarkastusnäkymässä ohjausvelvollisuuden tai jälkitarkastelun perusteella:
+   *  - Ohjausvelvollisuudella on alkamispäivä (tämä on tyypillisesti perusteena olevan suorituksen alkamispäivä)
+   *  - Ohjausvelvollisuuden perusteena olevan suorituksen valmistumisen tai keskeytymisen jälkeen lähettävien katselijoilla
+   *    on oikeus tarkastaa henkilön tilanne loppumisvuotta seuraavan vuoden tammikuun loppuun asti (jälkitarkastelu)
+   *  - Näkyvyys (ohjausvelvollisuus tai jälkitarkastelu) päättyy heti sinä päivänä kun henkilö aloittaa ajallisesti seuraavassa
+   *    lähtökoulussa (mikä tahansa oppilaitos ja lähtökoulutyyppi), eli jälkitarkastelu koskee vain henkilön viimeisintä
+   *    lähtökoulua. Sama sääntö on toteutettu henkilökohtaista tarkistusta varten, ks. [[fi.oph.suorituspalvelu.parsing.koski.KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations]].
+   *    Katkaisu tehdään vain saman henkilö-oidin lähtökoulujen perusteella (aliaksille tallennettuja lähtökouluja ei huomioida).
+   *  - Nykyhetki-parametrin avulla tarkastelu voidaan tehdä tietyllä ajanhetkellä, esim perusopetuksen jälkeisen koulutuksen yhteishaun leikkuripäivänä
    *
    * @param nykyhetki             tarkastelupäivä sekä valmistumisvuoden että näkyvyyden laskentaan
    * @param rajaaOhjattavuudenMukaan rajataanko tulokset oppilaitoksen ohjausvelvollisuuden tai jälkitarkastelun piiriin

@@ -277,7 +277,7 @@ class UIService {
       val lahettajaOikeusOrganisaatiot = securityOperaatiot.getAuthorization(Set(SecurityConstants.SECURITY_ROOLI_OPPIJOIDEN_KATSELIJA), organisaatioProvider).oikeudellisetOrganisaatiot
       lahettajaOikeusOrganisaatiot.nonEmpty && Await.result(aliases.map(allOids => {
         val opiskeluoikeudet = allOids.flatMap(oppijaNumero => this.opiskeluoikeusParsingService.haeSuoritukset(oppijaNumero, useKoskiSkipTable = false).values.toSet.flatten)
-        KoskiUtil.onkoJokinLahtokoulu(LocalDate.now, Some(lahettajaOikeusOrganisaatiot), None, opiskeluoikeudet)
+        KoskiUtil.onkoVoimassaolevaLahtokouluOikeus(LocalDate.now, lahettajaOikeusOrganisaatiot, opiskeluoikeudet)
       }), 30.seconds)
 
     securityOperaatiot.onRekisterinpitaja() || hasHakijaKatseluoikeus() || hasOrganisaatioKatseluoikeus()
