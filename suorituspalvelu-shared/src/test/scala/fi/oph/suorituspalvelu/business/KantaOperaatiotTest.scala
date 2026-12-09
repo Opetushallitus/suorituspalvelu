@@ -871,6 +871,27 @@ class KantaOperaatiotTest {
     Assertions.assertEquals(Set((henkiloNumero, Some("9A"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-12-01"), true, oppilaitosOid1, Some(2025), None, false, false, Set(VUOSILUOKKA_9)))
     Assertions.assertEquals(Set((henkiloNumero, Some("9B"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-12-01"), true, oppilaitosOid2, Some(2025), None, false, false, Set(VUOSILUOKKA_9)))
 
+  @Test def testHaeOhjattavatOppijatLoppuEnnenAlkuaEiKatkaise(): Unit =
+    val henkiloNumero = "1.2.246.562.24.99988877766"
+    val tuvaOppilaitosOid = "1.2.246.562.10.95136889433"
+    val syotettyOppilaitosOid = "1.2.246.562.10.95136889434"
+
+    val koskiVersio = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.KOSKI, Seq.empty, Seq.empty, Instant.now(), "1.2.3", Some(1))
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(koskiVersio.get, Set.empty, Seq(
+      Lahtokoulu(LocalDate.parse("2025-08-10"), None, tuvaOppilaitosOid, Some(2026), "TUVA", SuoritusTila.KESKEN, None, LahtokouluTyyppi.TUVA)
+    ), 1)
+    // käsin syötetty vanha oppimäärä: alkupäivä on syöttöpäivä ja loppupäivä aiempi vahvistuspäivä
+    val syotettyVersio = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.SYOTETTY_PERUSOPETUS, Seq.empty, Seq.empty, Instant.now(), "SYOTETTY", None)
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(syotettyVersio.get, Set.empty, Seq(
+      Lahtokoulu(LocalDate.parse("2025-10-01"), Some(LocalDate.parse("2020-06-01")), syotettyOppilaitosOid, Some(2025), "9A", SuoritusTila.VALMIS, None, LahtokouluTyyppi.VUOSILUOKKA_9)
+    ), 1)
+
+    // syötetty oppimäärä ei katkaise TUVA-koulun näkyvyyttä vaikka sen alkupäivä on myöhempi (vastaa KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations-päättelyä)
+    Assertions.assertEquals(Set((henkiloNumero, Some("TUVA"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2025-12-01"), true, tuvaOppilaitosOid, Some(2026), None, false, false, Set(TUVA)))
+    Assertions.assertEquals(Set("TUVA"), this.kantaOperaatiot.haeLuokat(LocalDate.parse("2025-12-01"), true, tuvaOppilaitosOid, 2026, Some(Set(TUVA))))
+    // eikä henkilö näy syötetyn oppimäärän koulun listalla koska jälkitarkastelu on päättynyt
+    Assertions.assertEquals(Set.empty, this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2025-12-01"), true, syotettyOppilaitosOid, Some(2025), None, false, false, Set(VUOSILUOKKA_9)))
+
   @Test def testHaeOhjattavatOppijatSeuraavaLahtokouluEriTyyppia(): Unit =
     val henkiloNumero = "1.2.246.562.24.99988877766"
     val vanhaOppilaitosOid = "1.2.246.562.10.95136889433"

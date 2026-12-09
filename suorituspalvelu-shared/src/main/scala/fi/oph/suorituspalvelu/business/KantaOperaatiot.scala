@@ -485,6 +485,10 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
     // alkanut, ks. KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations. Ehto lisätään vain kun tulokset rajataan ohjattavuuden
     // mukaan, ja ylätason AND-ehtona jotta kyselyoptimoija voi toteuttaa sen anti-joinina.
     //
+    // Lähtökoulu jonka loppupäivä on ennen alkupäivää ei katkaise muita. Tällainen syntyy kun virkailija syöttää käsin jo
+    // vahvistetun oppimäärän (alkupäivä on syöttöpäivä, loppupäivä aiempi vahvistuspäivä), eikä se kuvaa siirtymistä uuteen
+    // kouluun. Ilman rajausta vanhan oppimäärän syöttäminen poistaisi henkilön nykyisen koulun listalta.
+    //
     // Katkaisu huomioi vain samalle henkilö-oidille tallennetut lähtökoulut, koska aliakset ovat vain ONR:ssä:
     //  - Tarkastusnäkymän henkilölistalta toiselle oidille tallennetun lähtökoulun katkaisemat henkilöt poistetaan
     //    jälkikäteen ONR:stä haettujen aliasten perusteella (ks. UIService.haeOhjattavat).
@@ -499,6 +503,7 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
             WHERE seuraava.henkilo_oid=l.henkilo_oid
             AND (seuraava.suorituksen_alku, COALESCE(seuraava.suorituksen_loppu, 'infinity'::date)) > (l.suorituksen_alku, COALESCE(l.suorituksen_loppu, 'infinity'::date))
             AND seuraava.suorituksen_alku <= ${nykyhetki.toString}::date
+            AND (seuraava.suorituksen_loppu IS NULL OR seuraava.suorituksen_loppu >= seuraava.suorituksen_alku)
           )"""
       else sql""
 
@@ -561,7 +566,8 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
    *  - Näkyvyys (ohjausvelvollisuus tai jälkitarkastelu) päättyy heti sinä päivänä kun henkilö aloittaa ajallisesti seuraavassa
    *    lähtökoulussa (mikä tahansa oppilaitos ja lähtökoulutyyppi), eli jälkitarkastelu koskee vain henkilön viimeisintä
    *    lähtökoulua. Sama sääntö on toteutettu henkilökohtaista tarkistusta varten, ks. [[fi.oph.suorituspalvelu.parsing.koski.KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations]].
-   *    Katkaisu tehdään vain saman henkilö-oidin lähtökoulujen perusteella. Aliaksille tallennetut lähtökoulut
+   *    Katkaisu tehdään vain saman henkilö-oidin lähtökoulujen perusteella. Lähtökoulu jonka loppupäivä on ennen
+   *    alkupäivää (käsin syötetty, jo vahvistettu oppimäärä) ei katkaise muita. Aliaksille tallennetut lähtökoulut
    *    huomioidaan tarkastusnäkymän henkilölistassa palvelukerroksessa.
    *  - Nykyhetki-parametrin avulla tarkastelu voidaan tehdä tietyllä ajanhetkellä, esim perusopetuksen jälkeisen koulutuksen yhteishaun leikkuripäivänä
    *

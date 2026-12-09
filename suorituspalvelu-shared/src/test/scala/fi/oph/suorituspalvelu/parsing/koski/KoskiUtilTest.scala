@@ -140,6 +140,30 @@ class KoskiUtilTest {
       LahtokouluAuthorization(lahtokoulu.oppilaitosOid, lahtokoulu.suorituksenAlku, Optional.of(lahtokoulu.suorituksenAlku), "9A", lahtokoulu.suoritusTyyppi.toString)
     ), KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations(Seq(lahtokoulu)))
 
+  @Test def testTarkastusnakymanLahtokouluAuthorizationsLoppuEnnenAlkuaEiKatkaise(): Unit =
+    val tuva = Lahtokoulu(LocalDate.parse("2025-08-10"), None, "tuva", Some(2026), "TUVA", SuoritusTila.KESKEN, None, LahtokouluTyyppi.TUVA)
+    // käsin syötetty vanha oppimäärä: alkupäivä on syöttöpäivä ja loppupäivä aiempi vahvistuspäivä
+    val syotetty = Lahtokoulu(LocalDate.parse("2025-10-01"), Some(LocalDate.parse("2020-06-01")), "syotetty", Some(2025), "9A", SuoritusTila.VALMIS, None, VUOSILUOKKA_9)
+
+    val odotettu = Seq(
+      // syötetty oppimäärä ei katkaise TUVA-koulun oikeutta vaikka sen alkupäivä on myöhempi
+      LahtokouluAuthorization(tuva.oppilaitosOid, tuva.suorituksenAlku, Optional.empty, "TUVA", tuva.suoritusTyyppi.toString),
+      // eikä siitä synny omaa oikeutta koska jälkitarkastelu on päättynyt ennen syöttöpäivää
+      LahtokouluAuthorization(syotetty.oppilaitosOid, syotetty.suorituksenAlku, Optional.of(syotetty.suorituksenAlku), "9A", syotetty.suoritusTyyppi.toString)
+    )
+    Assertions.assertEquals(odotettu, KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations(Seq(tuva, syotetty)))
+    Assertions.assertEquals(odotettu, KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations(Seq(syotetty, tuva)))
+
+  @Test def testTarkastusnakymanLahtokouluAuthorizationsLoppuAlkupaivanaKatkaisee(): Unit =
+    val vanha = Lahtokoulu(LocalDate.parse("2024-08-18"), None, "vanha", Some(2025), "9A", SuoritusTila.KESKEN, None, VUOSILUOKKA_9)
+    // käsin syötetty oppimäärä joka on vahvistettu syöttöpäivänä (loppu ei ole ennen alkua)
+    val syotetty = Lahtokoulu(LocalDate.parse("2025-06-01"), Some(LocalDate.parse("2025-06-01")), "syotetty", Some(2025), "9B", SuoritusTila.VALMIS, None, VUOSILUOKKA_9)
+
+    Assertions.assertEquals(Seq(
+      LahtokouluAuthorization(vanha.oppilaitosOid, vanha.suorituksenAlku, Optional.of(syotetty.suorituksenAlku), "9A", vanha.suoritusTyyppi.toString),
+      LahtokouluAuthorization(syotetty.oppilaitosOid, syotetty.suorituksenAlku, Optional.of(LocalDate.parse("2026-02-01")), "9B", syotetty.suoritusTyyppi.toString)
+    ), KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations(Seq(vanha, syotetty)))
+
   private def perusopetuksenOpiskeluoikeus(lahtokoulu: Lahtokoulu): Opiskeluoikeus =
     PerusopetuksenOpiskeluoikeus(
       tunniste = UUID.randomUUID(),

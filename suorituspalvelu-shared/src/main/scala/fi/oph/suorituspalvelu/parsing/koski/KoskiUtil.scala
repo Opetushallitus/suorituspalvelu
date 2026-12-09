@@ -115,6 +115,11 @@ object KoskiUtil {
    * - ajallisesti seuraava on ensimmäinen lähtökoulu jonka (alkupäivä, loppupäivä) on aidosti myöhempi. Lähtökoulut joilla
    *   on sama alku- ja loppupäivä ovat siis rinnakkaisia eivätkä katkaise toisiaan (lopputulos ei riipu lähdedatan
    *   järjestyksestä)
+   * - lähtökoulu jonka loppupäivä on ennen alkupäivää ei katkaise muiden lähtökoulujen oikeuksia. Tällainen syntyy kun
+   *   virkailija syöttää käsin jo vahvistetun oppimäärän: alkupäivä on syöttöpäivä ja loppupäivä aiempi vahvistuspäivä
+   *   (ks. VirkailijaToSuoritusConverter). Lähtökoulu ei siis kuvaa ajanjaksoa jolloin henkilö olisi siirtynyt uuteen
+   *   kouluun, eikä siitä synny omaakaan oikeutta jos jälkitarkastelu on jo päättynyt. Ilman tätä rajausta vanhan
+   *   oppimäärän syöttäminen poistaisi henkilön nykyisen koulun (esim. TUVA) näkyvistä.
    * - loppupäivä ei koskaan ole ennen alkupäivää
    *
    * HUOM: Sama sääntö on toteutettu myös kantakyselynä, ks. KantaOperaatiot.haeLahtokoulunOppilaat. Jos sääntöä muutetaan,
@@ -127,11 +132,14 @@ object KoskiUtil {
     def onMyohempi(a: Lahtokoulu, b: Lahtokoulu): Boolean =
       a.suorituksenAlku.isAfter(b.suorituksenAlku) || (a.suorituksenAlku.isEqual(b.suorituksenAlku) && loppu(a).isAfter(loppu(b)))
 
+    // lähtökoulu jonka loppu on ennen alkua (käsin syötetty, jo vahvistettu oppimäärä) ei katkaise muita
+    def voiKatkaista(l: Lahtokoulu): Boolean = !loppu(l).isBefore(l.suorituksenAlku)
+
     val aikajarjestetyt = lahtokoulut.sortBy(l => (l.suorituksenAlku, loppu(l)))
     aikajarjestetyt.map(curr => {
       // jälkitarkastelu päättyy suorituksen päättymisvuotta seuraavan vuoden tammikuun loppuun (loppupäivä ei-inklusiivinen)
       val jalkitarkastelunLoppu = curr.suorituksenLoppu.map(currLoppu => LocalDate.of(currLoppu.getYear + 1, 2, 1))
-      val seuraavanAlku = aikajarjestetyt.find(l => onMyohempi(l, curr)).map(n => n.suorituksenAlku)
+      val seuraavanAlku = aikajarjestetyt.find(l => onMyohempi(l, curr) && voiKatkaista(l)).map(n => n.suorituksenAlku)
       val loppuPaivamaara = (jalkitarkastelunLoppu ++ seuraavanAlku).minOption
         .map(l => if (l.isBefore(curr.suorituksenAlku)) curr.suorituksenAlku else l)
       LahtokouluAuthorization(curr.oppilaitosOid, curr.suorituksenAlku, loppuPaivamaara.toJava, curr.luokka, curr.suoritusTyyppi.toString)
