@@ -24,19 +24,19 @@ class VTSClient(casClient: CasClient, environmentBaseUrl: String) {
 
   private val LOG = LoggerFactory.getLogger(classOf[VTSClient])
 
+  private val USER_AGENT = "suorituspalvelu"
+
   val mapper: ObjectMapper = new ObjectMapper()
   mapper.registerModule(DefaultScalaModule)
   mapper.configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
-  def fetchVastaanotot(henkiloOid: String): Future[Option[Vastaanotot]] = {
-    val url = environmentBaseUrl + s"/valinta-tulos-service/ensikertalaisuus/$henkiloOid/historia"
-    doGet(url).map(resultOpt => resultOpt.map(result => {
-      mapper.readValue(result, classOf[Vastaanotot])
-    }))
+  def fetchVastaanotot(henkiloOid: String): Future[Vastaanotot] = {
+    val url = environmentBaseUrl + s"/valinta-tulos-service/auth/ensikertalaisuus/$henkiloOid/historia"
+    doGet(url).map(result => mapper.readValue(result, classOf[Vastaanotot]))
   }
 
   def fetchEnsikertalaisuudet(henkiloOids: Seq[String]): Future[Seq[Ensikertalaisuus]] = {
-    val url = environmentBaseUrl + "/valinta-tulos-service/ensikertalaisuus?koulutuksenAlkamiskausi=2014S"
+    val url = environmentBaseUrl + "/valinta-tulos-service/auth/ensikertalaisuus?koulutuksenAlkamiskausi=2014S"
     doPost(url, henkiloOids).map(result => {
       val typeRef = new TypeReference[Seq[Ensikertalaisuus]] {}
       mapper.readValue(result, typeRef)
@@ -48,6 +48,7 @@ class VTSClient(casClient: CasClient, environmentBaseUrl: String) {
     val req = new RequestBuilder()
       .setMethod("POST")
       .setHeader("Content-Type", "application/json")
+      .setHeader("User-Agent", USER_AGENT)
       .setBody(mapper.writeValueAsString(body))
       .setUrl(url)
       .build()
@@ -71,19 +72,21 @@ class VTSClient(casClient: CasClient, environmentBaseUrl: String) {
     }
   }
 
-  private def doGet(url: String): Future[Option[String]] = {
+  // VTS palauttaa historian aina (200, tyhjät listat jos vastaanottoja ei ole), joten myös 404 on virhe:
+  // se tarkoittaa, ettei rajapintaa löytynyt, eikä sitä saa tulkita tyhjäksi tulokseksi.
+  private def doGet(url: String): Future[String] = {
 
     LOG.debug(s"haetaan, $url")
     val req = new RequestBuilder()
       .setMethod("GET")
+      // VTS vaatii User-Agent-otsakkeen lokittaakseen kutsun audit-lokiin
+      .setHeader("User-Agent", USER_AGENT)
       .setUrl(url)
       .build()
     try {
       asScala(casClient.execute(req)).map {
         case r if r.getStatusCode == 200 =>
-          Some(r.getResponseBody())
-        case r if r.getStatusCode == 404 =>
-          None
+          r.getResponseBody()
         case r =>
           val errorStr = s"Haku valinta-tulos-servicestä epäonnistui: ${r.getStatusCode} ${r.getStatusText} ${r.getResponseBody()}"
           LOG.error(
