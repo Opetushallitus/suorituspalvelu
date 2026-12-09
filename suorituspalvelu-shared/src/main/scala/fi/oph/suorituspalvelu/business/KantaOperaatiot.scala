@@ -688,10 +688,37 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
       sql""") AS henkilotjaluokat""")
     db.runBlocking(s.as[(String, String)], DB_TIMEOUT).toSet
 
+  /**
+   * Päättää version voimassaolon ilman että tilalle tallennetaan uutta versiota (käsin syötetyn suorituksen poisto), ja
+   * poistaa samalla versioon liittyvät lähtökoulut.
+   *
+   * Lähtökoulut-taulua luetaan tarkistamatta onko versio voimassa (tarkastusnäkymän lista ja rajaimet, seuraavan lähtökoulun
+   * aiheuttama katkaisu, aliasten lähtökoulut, hakemuspalvelulle palautettavat lähtökoulut), joten taulussa saa olla vain
+   * voimassaolevien versioiden lähtökouluja. Kun versio korvataan uudella, vanhat lähtökoulut poistetaan uuden version
+   * tallennuksen yhteydessä (ks. tallennaVersioonLiittyvatEntiteetit). Poistossa uutta versiota ei tule, joten lähtökoulut
+   * pitää poistaa tässä. Muuten poistettu suoritus näkyisi edelleen lähtökouluna ja katkaisisi henkilön muiden lähtökoulujen
+   * näkyvyyden.
+   *
+   * Lähtökoulut poistetaan samalla avaimella (henkilö, lähdejärjestelmä, lähdetunniste) jolla ne tallennetaan, ei version
+   * tunnisteella. Version tallennus ja sen lähtökoulujen tallennus ovat eri transaktioissa, joten jos jälkimmäinen epäonnistuu,
+   * taulussa on edellisen version lähtökoulut edellisen version tunnisteella. Päätettävä versio on aina avaimensa ainoa
+   * voimassaoleva versio (voimassaolon tarkistus alla ja versiot-taulun exclusion constraint), joten päättämisen jälkeen
+   * millään avaimen lähtökoululla ei ole voimassaolevaa versiota.
+   *
+   * @param tunniste  päätettävän version tunniste
+   * @return          true jos voimassaolo päätettiin, false jos versio ei ollut voimassa (tai sitä ei ole)
+   */
   def paataVersionVoimassaolo(tunniste: UUID): Boolean =
     LOG.info(s"päätetään version $tunniste voimassaolo")
-    val voimassaolo = sqlu"""UPDATE versiot SET voimassaolo=tstzrange(lower(voimassaolo), now()) WHERE tunniste=${tunniste.toString}::uuid AND upper(voimassaolo)='infinity'::timestamptz"""
-    db.runBlocking(voimassaolo, DB_TIMEOUT)>0
+    val paataVoimassaoloAction = sql"""
+          UPDATE versiot SET voimassaolo=tstzrange(lower(voimassaolo), now())
+          WHERE tunniste=${tunniste.toString}::uuid AND upper(voimassaolo)='infinity'::timestamptz
+          RETURNING henkilo_oid, lahdejarjestelma, lahdetunniste""".as[(String, String, String)]
+    val poistaLahtokoulutAction = paataVoimassaoloAction.flatMap(avaimet =>
+      DBIO.sequence(avaimet.map((henkiloOid, lahdejarjestelma, lahdetunniste) =>
+        sqlu"""DELETE FROM lahtokoulut WHERE henkilo_oid=$henkiloOid AND lahdejarjestelma=$lahdejarjestelma AND lahdetunniste=$lahdetunniste"""))
+        .map(_ => avaimet.nonEmpty))
+    db.runBlocking(poistaLahtokoulutAction.transactionally, DB_TIMEOUT)
 
   def haeHenkilonYliajot(henkiloOid: String, hakuOid: String): Seq[AvainArvoYliajo] = {
     db.runBlocking(
