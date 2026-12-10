@@ -53,12 +53,15 @@ object AuditLog {
 
   def getCurrentPersonOid(): Oid =
     val authentication: Authentication = SecurityContextHolder.getContext().getAuthentication()
-    if (authentication != null)
+    if (authentication == null)
+      null
+    else
       try
         new Oid(authentication.getName())
       catch
-        case e: Exception => LOG.error(s"Käyttäjän oidin luonti epäonnistui: ${authentication.getName}")
-    null
+        case _: Exception =>
+          LOG.error(s"Käyttäjän tunnistetta ei voitu tulkita OID:ksi: ${authentication.getName}")
+          null
 
   def getInetAddress(request: HttpServletRequest): InetAddress =
     InetAddress.getByName(HttpServletRequestUtils.getRemoteAddress(request))
