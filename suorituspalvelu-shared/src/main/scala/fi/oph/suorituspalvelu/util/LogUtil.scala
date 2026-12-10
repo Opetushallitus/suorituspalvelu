@@ -38,6 +38,7 @@ enum LogMetricsOperation:
   case ATARUPOLLMUUTTUNEET
   case VIRTAREFRESHAKTIIVISET
   case YTRREFRESHAKTIIVISET
+  case OVARASIIRTOTIEDOSTOT
 
 extension (logger: Logger) {
 
