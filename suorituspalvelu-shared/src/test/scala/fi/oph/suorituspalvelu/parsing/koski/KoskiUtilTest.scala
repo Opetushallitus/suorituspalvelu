@@ -223,20 +223,78 @@ class KoskiUtilTest {
 
   private val KAIKKI_YHTEISET = List("AI", "A1", "B1", "MA", "BI", "GE", "FY", "KE", "HI", "YH", "LI", "TE", "MU", "KU", "KS", "KO")
 
-  private def aineet(koodit: String*): Seq[PerusopetuksenOppiaine] =
-    koodit.map(k => PerusopetuksenOppiaine(
+  private def aine(koodi: String, kieli: Option[String] = None): PerusopetuksenOppiaine =
+    PerusopetuksenOppiaine(
       UUID.randomUUID(),
       Kielistetty(None, None, None),
-      Koodi(k, "koskioppiaineetyleissivistava", Some(1)),
+      Koodi(koodi, "koskioppiaineetyleissivistava", Some(1)),
       Koodi("9", "arviointiasteikkoyleissivistava", Some(1)),
-      None,
+      kieli.map(k => Koodi(k, "kielivalikoima", Some(1))),
       pakollinen = true,
       yksilollistetty = None,
       rajattu = None
-    )).toSeq
+    )
+
+  private def aineet(koodit: String*): Seq[PerusopetuksenOppiaine] =
+    koodit.map(aine(_)).toSeq
+
+  @Test def testVaaditutYhteisetAineetTyhjaAineistoPalauttaaKaikkiYhteiset(): Unit =
+    Assertions.assertEquals(KAIKKI_YHTEISET, KoskiUtil.vaaditutYhteisetAineet(Seq.empty))
+
+  @Test def testVaaditutYhteisetAineetB1PoistuuKunSuomiJaRuotsiLoytyvat(): Unit =
+    val ilmanB1 = KAIKKI_YHTEISET.filterNot(_ == "B1")
+
+    val suomenTavat = Seq(
+      aine("AI", Some("AI1")),
+      aine("AI", Some("AI7")),
+      aine("AOM", Some("FI")),
+      aine("A1", Some("FI")),
+      aine("A2", Some("FI"))
+    )
+    val ruotsinTavat = Seq(
+      aine("AI", Some("AI2")),
+      aine("AI", Some("AI8")),
+      aine("AOM", Some("SV")),
+      aine("A1", Some("SV")),
+      aine("A2", Some("SV"))
+    )
+    for (suomi <- suomenTavat; ruotsi <- ruotsinTavat)
+      Assertions.assertEquals(
+        ilmanB1, 
+        KoskiUtil.vaaditutYhteisetAineet(Seq(suomi, ruotsi)),
+        s"suomi=${suomi.koodi.arvo}/${suomi.kieli.map(_.arvo)}, " +
+        s"ruotsi=${ruotsi.koodi.arvo}/${ruotsi.kieli.map(_.arvo)}"
+    )
+  @Test def testVaaditutYhteisetAineetB1SailyyJosSuomiTaiRuotsiPuuttuu(): Unit =
+    val tapaukset = Seq(
+      Seq(aine("AI", Some("AI1")), aine("AI", Some("AI7"))),
+      Seq(aine("AI", Some("AI2")), aine("AI", Some("AI8"))),
+      Seq(aine("AOM", Some("FI"))),
+      Seq(aine("AOM", Some("SV"))),
+      Seq(aine("A1", Some("FI")), aine("A2", Some("EN"))),
+      Seq(aine("A1", Some("EN")), aine("A2", Some("SV"))),
+      Seq(aine("A1", Some("FI")), aine("A2", Some("FI"))),
+      Seq(aine("A1", Some("SV")), aine("A2", Some("SV"))),
+      Seq(aine("AOM", Some("EN"))),
+      Seq(aine("AOM")),
+      Seq(aine("AI", Some("AI1")), aine("B1", Some("SV")))
+      )
+    tapaukset.foreach { tapaus =>
+      Assertions.assertEquals(
+        KAIKKI_YHTEISET,
+        KoskiUtil.vaaditutYhteisetAineet(tapaus),
+        tapaus.toString
+        )
+  }
 
   @Test def testYhteisenAineenArvosanaPuuttuuKaikkiAineetJaET(): Unit =
     Assertions.assertFalse(KoskiUtil.yhteisenAineenArvosanaPuuttuu(aineet(KAIKKI_YHTEISET :+ "ET" *)))
+
+  @Test def testYhteisenAineenArvosanaPuuttuuB1EiPakollinenKunMolemmatKotimaisetSuoritettu(): Unit =
+    val muutAineet = KAIKKI_YHTEISET.filterNot(koodi => Set("AI", "A1", "B1").contains(koodi)) :+ "ET"
+    val suoritetut = Seq(aine("AI", Some("AI1")), aine("A1", Some("SV"))) ++ aineet(muutAineet *)
+
+    Assertions.assertFalse(KoskiUtil.yhteisenAineenArvosanaPuuttuu(suoritetut))
 
   @Test def testYhteisenAineenArvosanaPuuttuuKaikkiAineetJaKT(): Unit =
     Assertions.assertFalse(KoskiUtil.yhteisenAineenArvosanaPuuttuu(aineet(KAIKKI_YHTEISET :+ "KT" *)))
