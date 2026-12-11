@@ -6,7 +6,7 @@ import fi.oph.suorituspalvelu.service.{MuodostamisTulos, OvaraParams, OvaraServi
 import fi.oph.suorituspalvelu.util.{LogMetricsOperation, logOperation}
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.{CommandLineRunner, SpringApplication}
+import org.springframework.boot.{Banner, CommandLineRunner, SpringApplication}
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration
 import org.springframework.boot.webmvc.autoconfigure.error.ErrorMvcAutoConfiguration
@@ -89,5 +89,8 @@ class OvaraRunner extends CommandLineRunner {
 object OvaraApp {
 
   def main(args: Array[String]): Unit =
-    SpringApplication.run(classOf[OvaraApp], args*)
+    val app = new SpringApplication(classOf[OvaraApp])
+    // Lokit kirjoitetaan stdoutiin JSON-muodossa (logback.xml), joten tekstimuotoinen banneri jätetään pois.
+    app.setBannerMode(Banner.Mode.OFF)
+    app.run(args*)
 }
