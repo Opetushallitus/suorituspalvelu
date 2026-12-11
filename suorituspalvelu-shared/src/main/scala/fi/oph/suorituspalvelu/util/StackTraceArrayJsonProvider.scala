@@ -20,6 +20,7 @@ class StackTraceArrayJsonProvider extends AbstractFieldJsonProvider[ILoggingEven
   def setMaxLength(v: Int): Unit = converter.setMaxLength(v)
   def setShortenedClassNameLength(v: Int): Unit = converter.setShortenedClassNameLength(v)
   def setOmitCommonFrames(v: Boolean): Unit = converter.setOmitCommonFrames(v)
+  def setRootCauseFirst(v: Boolean): Unit = converter.setRootCauseFirst(v)
 
   override def start(): Unit = {
     if (getFieldName == null) setFieldName("stack_trace")
