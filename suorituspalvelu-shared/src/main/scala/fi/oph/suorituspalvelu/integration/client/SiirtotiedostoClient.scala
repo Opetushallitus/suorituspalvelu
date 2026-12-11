@@ -8,6 +8,7 @@ import fi.vm.sade.valinta.dokumenttipalvelu.SiirtotiedostoPalvelu
 import org.slf4j.LoggerFactory
 
 import java.io.ByteArrayInputStream
+import java.time.Instant
 import scala.collection.Seq
 
 case class SiirtotiedostoClientConfig(region: String, bucket: String, roleArn: String)
@@ -35,6 +36,7 @@ class SiirtotiedostoClient(config: SiirtotiedostoClientConfig) {
     content: Seq[T],
     executionId: String,
     fileNumber: Int,
+    executionStartedAt: Instant,
     additionalInfo: Option[String] = None
   ): Unit = {
     try {
@@ -49,7 +51,8 @@ class SiirtotiedostoClient(config: SiirtotiedostoClientConfig) {
             executionId,
             fileNumber,
             new ByteArrayInputStream(SiirtotiedostoClient.serialisoi(content).getBytes()),
-            saveRetryCount
+            saveRetryCount,
+            executionStartedAt.toEpochMilli
           ).key
       } else {
         LOG.info(s"($executionId) Ei tallennettavaa!")
