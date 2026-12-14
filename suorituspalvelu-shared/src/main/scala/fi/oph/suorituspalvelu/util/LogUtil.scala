@@ -11,18 +11,22 @@ object LogContext {
   final val OPPIJANUMERO_KEY         = "liiteTunniste"
   final val IDENTITEETTI_KEY          = "identiteetti"
   final val LOGMETRICSOPERATION_KEY   = "logMetricsOperation"
+  // Ajossa olevan jobin nimi. AWS CloudWatchin lokimetriikat erottelevat tämän avulla jobien virheet muista virheistä.
+  final val JOBNAME_KEY               = "jobName"
 
-  def apply[A](identiteetti: String = null, path: String = null, oppijaNumero: String = null, logMetricsOperation: String = null)(f: () => A): A =
+  def apply[A](identiteetti: String = null, path: String = null, oppijaNumero: String = null, logMetricsOperation: String = null, jobName: String = null)(f: () => A): A =
 
     val prevPath = MDC.get(PATH_KEY)
     val prevOppijaNumero = MDC.get(OPPIJANUMERO_KEY)
     val prevIdentiteetti = MDC.get(IDENTITEETTI_KEY)
     val prevLogMetricsOperation = MDC.get(LOGMETRICSOPERATION_KEY)
+    val prevJobName = MDC.get(JOBNAME_KEY)
 
     if(path!=null) MDC.put(PATH_KEY, path);
     if(oppijaNumero!=null) MDC.put(OPPIJANUMERO_KEY, oppijaNumero)
     if(identiteetti!=null) MDC.put(IDENTITEETTI_KEY, identiteetti)
     if(logMetricsOperation!=null) MDC.put(LOGMETRICSOPERATION_KEY, logMetricsOperation)
+    if(jobName!=null) MDC.put(JOBNAME_KEY, jobName)
 
     try
       f()
@@ -31,6 +35,31 @@ object LogContext {
       if(oppijaNumero!=null) MDC.put(OPPIJANUMERO_KEY, prevOppijaNumero)
       if(identiteetti!=null) MDC.put(IDENTITEETTI_KEY, prevIdentiteetti)
       if(logMetricsOperation!=null) MDC.put(LOGMETRICSOPERATION_KEY, prevLogMetricsOperation)
+      if(jobName!=null) MDC.put(JOBNAME_KEY, prevJobName)
+
+  /**
+   * Tallentaa kutsuhetken lokikontekstin. Palautetulla oliolla koodia voi ajaa samassa kontekstissa toisessa
+   * säikeessä (esim. Future-callback tai virtuaalisäie), jonne lokikonteksti ei muuten siirry.
+   */
+  def capture(): CapturedLogContext = new CapturedLogContext(MDC.getCopyOfContextMap)
+}
+
+class CapturedLogContext(context: java.util.Map[String, String]) {
+
+  /**
+   * Ajaa funktion tallennetussa lokikontekstissa ja palauttaa sen jälkeen säikeen aiemman kontekstin. Jos
+   * tallennettu konteksti on tyhjä, säikeen kontekstiin ei kosketa.
+   */
+  def apply[A](f: () => A): A =
+    if(context==null || context.isEmpty)
+      f()
+    else
+      val prev = MDC.getCopyOfContextMap
+      MDC.setContextMap(context)
+      try
+        f()
+      finally
+        if(prev!=null) MDC.setContextMap(prev) else MDC.clear()
 }
 
 enum LogMetricsOperation:

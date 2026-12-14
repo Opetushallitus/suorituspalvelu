@@ -13,6 +13,7 @@ import fi.oph.suorituspalvelu.business
 import fi.oph.suorituspalvelu.business.{KantaOperaatiot, Lahdejarjestelma, VersioEntiteetti}
 import fi.oph.suorituspalvelu.integration.KoskiIntegration.splitKoskiDataByHenkilo
 import fi.oph.suorituspalvelu.parsing.koski.{KoskiOpiskeluoikeus, KoskiParser, KoskiToSuoritusConverter}
+import fi.oph.suorituspalvelu.util.LogContext
 import slick.jdbc.JdbcBackend
 
 import java.io.{ByteArrayInputStream, InputStream}
@@ -110,30 +111,36 @@ class KoskiIntegration {
     new SaferIterator(Await.result(handleFile(fileUrl, 3), 2.hours))
   }
 
+  // Future-callbackit ajetaan toisissa säikeissä, jonne lokikonteksti (mm. jobin nimi) ei muuten siirry. Siksi
+  // alla olevat metodit tallentavat kutsuhetken kontekstin ja ajavat callbackinsa siinä.
   private def fetchKoskiBatch(query: KoskiMassaluovutusQueryParams): Iterator[KoskiDataForOppija] = {
-    val syncResultF = koskiClient.createMassaluovutusQuery(query).flatMap(res => {
+    val logContext = LogContext.capture()
+    val syncResultF = koskiClient.createMassaluovutusQuery(query).flatMap(res => logContext(() => {
       LOG.info(s"Käsitellään KOSKI-massaluovutushaun $query tulokset osoitteesta ${res.resultsUrl.get}")
-      pollUntilReadyWithRetries(res.resultsUrl.get, 3).map(finishedQuery => {
+      pollUntilReadyWithRetries(res.resultsUrl.get, 3).map(finishedQuery => logContext(() => {
         LOG.info(s"Haku valmis, käsitellään ${finishedQuery.files.size} KOSKI-tulostiedostoa.")
         Util.toIterator(finishedQuery.files.iterator.map(f => handleFile(f, 3)), 3, 1.minute).flatten
-      })
-    })
+      }))
+    }))
     Await.result(syncResultF, 2.hours)
   }
 
   def pollUntilReadyWithRetries(pollUrl: String, retries: Int): Future[KoskiMassaluovutusQueryResponse] = {
+    val logContext = LogContext.capture()
     pollUntilReady(pollUrl).recoverWith({
-      case e: Exception =>
+      case e: Exception => logContext(() =>
         if(retries > 0)
           pollUntilReadyWithRetries(pollUrl, retries - 1)
         else
           LOG.error(s"Virhe KOSKI-pollauksessa: $pollUrl", e)
           Future.failed(e)
+      )
     })
   }
 
   private def pollUntilReady(pollUrl: String): Future[KoskiMassaluovutusQueryResponse] = {
-    koskiClient.pollQuery(pollUrl).flatMap((pollResult: KoskiMassaluovutusQueryResponse) => {
+    val logContext = LogContext.capture()
+    koskiClient.pollQuery(pollUrl).flatMap((pollResult: KoskiMassaluovutusQueryResponse) => logContext(() => {
       pollResult match {
         case response if response.isComplete() =>
           LOG.info(s"KOSKI-massaluovutushaku valmistui: ${response.getTruncatedLoggable()}")
@@ -146,21 +153,23 @@ class KoskiIntegration {
           Thread.sleep(2500) //Todo, fiksumpi odottelumekanismi
           pollUntilReady(pollUrl)
       }
-    })
+    }))
   }
 
   private def handleFile(fileUrl: String, retries: Int): Future[Iterator[KoskiDataForOppija]] =
+    val logContext = LogContext.capture()
     LOG.info(s"Käsitellään KOSKI-massaluovutushaun tulostiedosto: $fileUrl")
-    koskiClient.getWithBasicAuth(fileUrl, followRedirects = true).map(fileResult => {
+    koskiClient.getWithBasicAuth(fileUrl, followRedirects = true).map(fileResult => logContext(() => {
       LOG.info(s"Saatiin haettua KOSKI-massaluovutushaun tiedosto $fileUrl onnistuneesti")
       val inputStream = new ByteArrayInputStream(fileResult.getBytes("UTF-8"))
       splitKoskiDataByHenkilo(inputStream)
-    }).recoverWith({
-      case e: Exception =>
+    })).recoverWith({
+      case e: Exception => logContext(() =>
         if(retries > 0)
           handleFile(fileUrl, retries - 1)
         else
           LOG.error(s"Virhe KOSKI-tulostiedoston $fileUrl käsittelyssä", e)
           Future.failed(e)
+      )
     })
 }
