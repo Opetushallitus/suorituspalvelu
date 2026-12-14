@@ -3,9 +3,10 @@ package fi.oph.suorituspalvelu.ovara
 import fi.oph.suorituspalvelu.business.{KantaOperaatiot, SiirtotiedostoOperaatio}
 import fi.oph.suorituspalvelu.configuration.{DBConfiguration, IntegrationConfiguration}
 import fi.oph.suorituspalvelu.service.{MuodostamisTulos, OvaraParams, OvaraService, ValintaDataService}
+import fi.oph.suorituspalvelu.util.{LogMetricsOperation, logOperation}
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.{CommandLineRunner, SpringApplication}
+import org.springframework.boot.{Banner, CommandLineRunner, SpringApplication}
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration
 import org.springframework.boot.webmvc.autoconfigure.error.ErrorMvcAutoConfiguration
@@ -71,6 +72,10 @@ class OvaraRunner extends CommandLineRunner {
         errorMessage,
         Map("valintadata" -> paivittaisetTulos.onnistuneet, "opiskeluoikeudet" -> opiskeluoikeudetOnnistuneet)
       )
+      // Valmistumismerkintä CloudWatchin lokimetriikkaa varten: cloud-basen suorituspalvelu-metrics-stack
+      // hälyttää, jos tätä riviä ei ole lokitettu määräajassa. Lokitetaan vain loppuun asti ajetusta
+      // operaatiosta (ei silloin kun ajo ohitetaan käynnissä olevan operaation takia tai se kaatuu).
+      LOG.logOperation(LogMetricsOperation.OVARASIIRTOTIEDOSTOT)
     } catch {
       case e: Exception =>
         LOG.error(s"(${params.executionId}) Operaatio epäonnistui odottamattomasti", e)
@@ -84,5 +89,8 @@ class OvaraRunner extends CommandLineRunner {
 object OvaraApp {
 
   def main(args: Array[String]): Unit =
-    SpringApplication.run(classOf[OvaraApp], args*)
+    val app = new SpringApplication(classOf[OvaraApp])
+    // Lokit kirjoitetaan stdoutiin JSON-muodossa (logback.xml), joten tekstimuotoinen banneri jätetään pois.
+    app.setBannerMode(Banner.Mode.OFF)
+    app.run(args*)
 }
