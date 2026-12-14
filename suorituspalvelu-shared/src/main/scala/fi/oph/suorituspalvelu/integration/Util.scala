@@ -1,5 +1,6 @@
 package fi.oph.suorituspalvelu.integration
 
+import fi.oph.suorituspalvelu.util.LogContext
 import org.slf4j.{Logger, LoggerFactory}
 
 import scala.annotation.tailrec
@@ -44,8 +45,10 @@ object Util {
     failMessage: String = "Operaatio epäonnistui"
   ): Future[T] = {
     val promise = Promise[T]()
+    // virtuaalisäie lokittaa kutsujan lokikontekstissa (mm. jobin nimi)
+    val logContext = LogContext.capture()
 
-    Thread.startVirtualThread(() => {
+    Thread.startVirtualThread(() => logContext(() => {
       try {
         if (startDelayMillis > 0) Thread.sleep(startDelayMillis)
 
@@ -71,7 +74,7 @@ object Util {
       } catch {
         case e: Throwable => promise.failure(e)
       }
-    })
+    }))
 
     promise.future
   }

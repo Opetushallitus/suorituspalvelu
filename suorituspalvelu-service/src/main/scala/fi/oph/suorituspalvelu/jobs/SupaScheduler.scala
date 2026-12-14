@@ -7,6 +7,7 @@ import com.github.kagkarlsson.scheduler.task.schedule.Schedules
 import fi.oph.suorituspalvelu.business.KantaOperaatiot
 import fi.oph.suorituspalvelu.jobs.SupaScheduler.LOG
 import fi.oph.suorituspalvelu.service.ErrorService
+import fi.oph.suorituspalvelu.util.LogContext
 import org.slf4j.LoggerFactory
 
 import java.time.{Duration, Instant}
@@ -56,18 +57,21 @@ case class SupaJobError(message: String, exception: Option[Exception])
  */
 class SupaFailureHandler(retryWaits: Seq[Duration]) extends FailureHandler[String] {
 
-  override def onFailure(executionComplete: ExecutionComplete, executionOperations: ExecutionOperations[String]): Unit = {
-    val failures = executionComplete.getExecution.consecutiveFailures + 1
-    val retryDurations = retryWaits.take(failures)
-    if (failures > retryDurations.size) {
-      LOG.error("Jobin {} suoritus on epäonnistunut {} kertaa, ei yritetä enää", executionComplete.getExecution().taskInstance, failures);
-      executionOperations.stop();
-    } else {
-      val nextTry: Instant = executionComplete.getTimeDone.plus(retryDurations.last)
-      LOG.debug("Jobin {} suoritus epäonnistui, yritetään uudestaan ajanhetkellä {}", executionComplete.getExecution.taskInstance, nextTry)
-      executionOperations.reschedule(executionComplete, nextTry)
-    }
-  }
+  // DB-Scheduler kutsuu tätä vasta jobin suorituksen jälkeen, joten jobin nimi asetetaan lokikontekstiin erikseen
+  override def onFailure(executionComplete: ExecutionComplete, executionOperations: ExecutionOperations[String]): Unit =
+    LogContext(jobName = executionComplete.getExecution.taskInstance.getTaskName)(() => {
+      val failures = executionComplete.getExecution.consecutiveFailures + 1
+      val retryDurations = retryWaits.take(failures)
+      if (failures > retryDurations.size) {
+        // poikkeus viimeisenä argumenttina, jotta virheen syy näkyy samalla lokirivillä
+        LOG.error("Jobin {} suoritus on epäonnistunut {} kertaa, ei yritetä enää", executionComplete.getExecution().taskInstance, failures, executionComplete.getCause.orElse(null));
+        executionOperations.stop();
+      } else {
+        val nextTry: Instant = executionComplete.getTimeDone.plus(retryDurations.last)
+        LOG.debug("Jobin {} suoritus epäonnistui, yritetään uudestaan ajanhetkellä {}", executionComplete.getExecution.taskInstance, nextTry)
+        executionOperations.reschedule(executionComplete, nextTry)
+      }
+    })
 }
 
 /**
@@ -102,18 +106,22 @@ class SupaScheduler(threads: Int, pollingInterval: Duration, dataSource: javax.s
     taskDescriptors = taskDescriptors + (name -> TaskDescriptor.of(name, classOf[String]))
     tasks = tasks :+ Tasks.oneTime(taskDescriptor)
       .onFailure(SupaFailureHandler(retryTimeouts))
-      .execute((instance, _) => {
+      // jobin nimi lokikontekstiin, jotta jobin lokirivit (erityisesti virheet) voidaan erottaa muista
+      .execute((instance, _) => LogContext(jobName = name)(() => {
         var errors: List[SupaJobError] = List.empty
         val ctx: SupaJobContext = new SupaJobContext {
           override def updateProgress(progress: Double): Unit = kantaOperaatiot.updateJobStatus(UUID.fromString(instance.getId), name, progress)
           override def reportError(message: String, exception: Option[Exception]): Unit = { errors = errors :+ SupaJobError(message, exception)}
           override def getJobId: String = instance.getId
         }
-        ctx.updateProgress(0.0)
-        job.run(ctx, instance.getData)
-        ctx.updateProgress(1.0)
-        errorService.reportErrors(name, errors.map(e => (e.message, e.exception)))
-      })
+        try
+          ctx.updateProgress(0.0)
+          job.run(ctx, instance.getData)
+          ctx.updateProgress(1.0)
+        finally
+          // raportoidaan kerätyt virheet myös silloin kun jobi kaatuu
+          errorService.reportErrors(name, errors.map(e => (e.message, e.exception)))
+      }))
     JobHandle(this, name)
   }
 
@@ -132,7 +140,8 @@ class SupaScheduler(threads: Int, pollingInterval: Duration, dataSource: javax.s
    */
   def scheduleJob(name: String, job: SupaScheduledJob, schedule: String): Unit = this.synchronized {
     val task = Tasks.recurring(TaskDescriptor.of(name, classOf[String]), Schedules.cron(schedule))
-      .executeStateful((instance, _) => {
+      // jobin nimi lokikontekstiin, jotta jobin lokirivit (erityisesti virheet) voidaan erottaa muista
+      .executeStateful((instance, _) => LogContext(jobName = name)(() => {
         var errors: List[SupaJobError] = List.empty
         val jobId = UUID.randomUUID()
         val ctx: SupaJobContext = new SupaJobContext {
@@ -140,12 +149,21 @@ class SupaScheduler(threads: Int, pollingInterval: Duration, dataSource: javax.s
           override def reportError(message: String, exception: Option[Exception]): Unit = this.synchronized { errors = errors :+ SupaJobError(message, exception) }
           override def getJobId: String = jobId.toString
         }
-        ctx.updateProgress(0.0)
-        val result = job.run(ctx, instance.getData)
-        ctx.updateProgress(1.0)
-        errorService.reportErrors(name, errors.map(e => (e.message, e.exception)))
-        result
-      })
+        try
+          ctx.updateProgress(0.0)
+          val result = job.run(ctx, instance.getData)
+          ctx.updateProgress(1.0)
+          result
+        catch
+          // toistuvalla jobilla ei ole omaa FailureHandleria ja DB-Scheduler lokittaa epäonnistumisen vain
+          // WARN-tasolla ilman jobin nimeä, joten lokitetaan virhe tässä
+          case e: Exception =>
+            LOG.error(s"(job id $jobId) Jobin $name suoritus epäonnistui", e)
+            throw e
+        finally
+          // raportoidaan kerätyt virheet myös silloin kun jobi kaatuu
+          errorService.reportErrors(name, errors.map(e => (e.message, e.exception)))
+      }))
     recurringTasks = recurringTasks :+ task
   }
 
