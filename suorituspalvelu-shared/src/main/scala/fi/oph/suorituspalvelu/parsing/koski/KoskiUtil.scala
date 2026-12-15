@@ -42,8 +42,28 @@ object KoskiUtil {
   // Muista kuin katsomuaineista pitää olla kaikki, ja katsomusaineista jompi kumpi. Tässä ei voi käyttää oppiaineen
   // pakollisuusvipua, koska tarkoitus on tunnistaa tilanne jossa arvosana (ja sitä kautta koko aine) puuttuu
   def yhteisenAineenArvosanaPuuttuu(aineet: Seq[PerusopetuksenOppiaine]): Boolean =
-    !YHTEISET_AINEET.forall(yhteinenAine => aineet.exists(oppimaaranAine => oppimaaranAine.koodi.arvo == yhteinenAine)) ||
+    !vaaditutYhteisetAineet(aineet).forall(yhteinenAine => aineet.exists(oppimaaranAine => oppimaaranAine.koodi.arvo == yhteinenAine)) ||
       !KATSOMUSAINEET.exists(yhteinenAine => aineet.exists(oppimaaranAine => oppimaaranAine.koodi.arvo == yhteinenAine))
+
+  def vaaditutYhteisetAineet(aineet: Seq[PerusopetuksenOppiaine]): List[String] = 
+    if (b1KieliEiOlePakollinen(aineet))
+      YHTEISET_AINEET.filterNot(_ == "B1")
+    else
+      YHTEISET_AINEET
+
+  private def b1KieliEiOlePakollinen(aineet: Seq[PerusopetuksenOppiaine]): Boolean = {
+      def loytyyKieli(kieli: String, aiOppimaarat: Set[String]): Boolean =
+        aineet.exists { aine =>
+          val aineKoodi = aine.koodi.arvo
+          val kieliKoodi = aine.kieli.map(_.arvo)
+          
+          (aineKoodi == "AI" && kieliKoodi.exists(aiOppimaarat.contains)) || (Set("AOM", "A1", "A2").contains(aineKoodi) && kieliKoodi.contains(kieli))
+        }
+      val suomiSuoritettu = loytyyKieli("FI", Set("AI1", "AI7"))
+      val ruotsiSuoritettu = loytyyKieli("SV", Set("AI2", "AI8"))
+
+      suomiSuoritettu && ruotsiSuoritettu
+}
 
   def includePerusopetuksenOppiaine(osaSuoritus: KoskiOsaSuoritus, pakollistenKoodit: Set[String], koodistoProvider: KoodistoProvider): Boolean = {
     val oppiaineKoodi = osaSuoritus.koulutusmoduuli.get.tunniste.get.koodiarvo
