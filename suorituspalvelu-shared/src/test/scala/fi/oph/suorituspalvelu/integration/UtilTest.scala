@@ -2,7 +2,9 @@ package fi.oph.suorituspalvelu.integration
 
 import fi.oph.suorituspalvelu.integration.{NonRetriableException, Util}
 import org.junit.jupiter.api.TestInstance.Lifecycle
+import fi.oph.suorituspalvelu.util.LogContext
 import org.junit.jupiter.api.{Assertions, Test, TestInstance}
+import org.slf4j.MDC
 
 import java.util
 import java.util.concurrent.atomic.AtomicInteger
@@ -23,6 +25,14 @@ class UtilTest {
       5.seconds
     )
     Assertions.assertEquals(42, result)
+  }
+
+  @Test def testRetryWithBackoff_runsInCallersLogContext(): Unit = {
+    // operaatio ajetaan virtuaalisäikeessä, jonne kutsujan lokikonteksti siirretään
+    def operation = Future.successful(MDC.get(LogContext.JOBNAME_KEY))
+    val result = LogContext(jobName = "testjob")(() =>
+      Await.result(Util.retryWithBackoff(operation, retries = 0, retryDelayMillis = 10), 5.seconds))
+    Assertions.assertEquals("testjob", result)
   }
 
   @Test def testRetryWithBackoff_retriesAndSucceeds(): Unit = {
