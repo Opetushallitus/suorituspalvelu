@@ -11,7 +11,7 @@ import fi.oph.suorituspalvelu.integration.client.{HakemuspalveluClientImpl, Retr
 import fi.oph.suorituspalvelu.integration.virta.VirtaClient
 import fi.oph.suorituspalvelu.jobs.{SupaJobContext, SupaScheduler}
 import fi.oph.suorituspalvelu.parsing.virta.{VirtaParser, VirtaToSuoritusConverter}
-import fi.oph.suorituspalvelu.util.{LogMetricsOperation, logOperation}
+import fi.oph.suorituspalvelu.util.{LogContext, LogMetricsOperation, logOperation}
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.{Autowired, Value}
 import org.springframework.context.annotation.{Bean, Configuration}
@@ -94,16 +94,18 @@ class VirtaService(scheduler: SupaScheduler, database: JdbcBackend.JdbcDatabaseD
     // konstruoidaan lista (henkiloOid, Set[hetu]) tupleja joille sitten suoritetaan Virtahaku, muiden kuin masterhenkilöiden
     // hetut ovat tyhjä joukko
     val virtaHaut = masterHenkilot.map(h => (h.oidHenkilo, h.combinedHetut)) ++ duplikaatit.map(a => (a, Set.empty[String]))
+    // Virtahaun tulos käsitellään toisessa säikeessä, jonne lokikonteksti (mm. jobin nimi) ei muuten siirry
+    val logContext = LogContext.capture()
     val tulokset = Util.toIterator(virtaHaut.iterator.map((oppijaNumero, hetut) => {
       Future.sequence(Seq(
           Seq(virtaClient.haeTiedotOppijanumerolle(oppijaNumero)),
           hetut.map(hetu => virtaClient.haeTiedotHetulle(hetu))
         ).flatten)
-        .map(xmls => SyncResultForHenkilo(oppijaNumero, persist(oppijaNumero, xmls, Instant.now(), ctx), None))
+        .map(xmls => logContext(() => SyncResultForHenkilo(oppijaNumero, persist(oppijaNumero, xmls, Instant.now(), ctx), None)))
         .recover {
           case e: Exception =>
             val message = s"(job id ${ctx.getJobId}) Henkilon $oppijaNumero VIRTA-tietojen päivittäminen epäonnistui"
-            LOG.error(message, e)
+            logContext(() => LOG.error(message, e))
             ctx.reportError(message, Some(e))
             SyncResultForHenkilo(oppijaNumero, None, Some(e))
           case t: Throwable => throw t
