@@ -81,12 +81,8 @@ class KantaOperaatiotTest {
       .dataSource(getDatasource())
       .outOfOrder(true)
       .load()
-    try
-      val result = flyway.migrate()
-      LOG.info(result.migrationsExecuted + "")
-    catch
-      case e: Throwable =>
-        LOG.error(e.getMessage)
+    val result = flyway.migrate()
+    LOG.info(result.migrationsExecuted + "")
 
   @AfterEach def teardownTest(): Unit = {
     Await.result(database.run(
