@@ -210,7 +210,8 @@ class UIResource {
             val nykyhetki = LocalDate.now()
             val rajaaOhjattavuudenMukaan = !securityOperaatiot.onRekisterinpitaja()
             val vuodet = uiService.haeVuodet(nykyhetki, rajaaOhjattavuudenMukaan, oppilaitosOid.get)
-            Right(ResponseEntity.status(HttpStatus.OK).body(VuodetSuccessResponse(vuodet.toList.asJava)))
+            val oletusVuosi = KantaOperaatiot.arvioituValmistumisvuosi(nykyhetki).toString
+            Right(ResponseEntity.status(HttpStatus.OK).body(VuodetSuccessResponse(vuodet.toList.asJava, oletusVuosi)))
           )
           .fold(e => e, r => r).asInstanceOf[ResponseEntity[VuodetResponse]])
     catch

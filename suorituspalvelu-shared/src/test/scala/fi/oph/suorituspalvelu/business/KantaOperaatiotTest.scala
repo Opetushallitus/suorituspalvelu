@@ -796,6 +796,7 @@ class KantaOperaatiotTest {
       "2027-09-01" -> 2028
     ).foreach { case (paiva, valmistumisvuosi) =>
       val nykyhetki = LocalDate.parse(paiva)
+      Assertions.assertEquals(valmistumisvuosi, KantaOperaatiot.arvioituValmistumisvuosi(nykyhetki), paiva)
       Assertions.assertEquals(Set(valmistumisvuosi.toString), kantaOperaatiot.haeVuodet(nykyhetki, false, oppilaitosOid, Some(Set(VUOSILUOKKA_9))), paiva)
       (2026 to 2029).foreach { vuosi =>
         val oppijat = kantaOperaatiot.haeLahtokoulunOppilaat(nykyhetki, false, oppilaitosOid, Some(vuosi), None, false, false, Set(VUOSILUOKKA_9))
