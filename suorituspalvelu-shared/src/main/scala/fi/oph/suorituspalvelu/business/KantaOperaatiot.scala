@@ -15,7 +15,7 @@ import scala.concurrent.duration.{Duration, DurationInt}
 import org.slf4j.LoggerFactory
 import fi.oph.suorituspalvelu.util.DBUtil.runBlocking
 
-import java.time.{Instant, LocalDate}
+import java.time.{Instant, LocalDate, Month}
 import java.util.UUID
 import com.fasterxml.jackson.dataformat.xml.XmlMapper
 import fi.oph.suorituspalvelu.mankeli.HarkinnanvaraisuudenSyy
@@ -50,6 +50,14 @@ case class SiirtotiedostoOperaatio(
 )
 
 object KantaOperaatiot {
+
+  /**
+   * Keskeneräisen ysiluokan arvioitu valmistumisvuosi määräytyy nykyhetken lukuvuodesta: ennen elokuuta kuluva vuosi,
+   * elokuusta alkaen seuraava vuosi. Sama vuosi on tarkastusnäkymän vuosirajaimen oletusarvo.
+   */
+  def arvioituValmistumisvuosi(nykyhetki: LocalDate): Int =
+    if (nykyhetki.getMonth.compareTo(Month.AUGUST) >= 0) nykyhetki.getYear + 1
+    else nykyhetki.getYear
 
   val MAPPER: ObjectMapper = {
     val mapper = new ObjectMapper()
@@ -477,9 +485,7 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
       .map(json => MAPPER.readValue(json, classOf[VersioEntiteetti])).headOption
 
   private def haeLahtokoulunOppilaatStatement(nykyhetki: LocalDate, rajaaOhjattavuudenMukaan: Boolean, oppilaitosOid: String, valmistumisVuosi: Option[Int], luokka: Option[String], kesken: Boolean, arvosanaPuuttuu: Boolean, lahtokouluTyypit: Option[Set[LahtokouluTyyppi]]): slick.jdbc.SQLActionBuilder = {
-    val arvioituValmistumisvuosi =
-      if (nykyhetki.getMonthValue >= 8) nykyhetki.getYear + 1
-      else nykyhetki.getYear
+    val arvioituValmistumisvuosi = KantaOperaatiot.arvioituValmistumisvuosi(nykyhetki)
 
     // Lähtökoulun näkyvyys päättyy heti kun henkilön ajallisesti seuraava lähtökoulu (mikä tahansa oppilaitos ja tyyppi) on
     // alkanut, ks. KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations. Ehto lisätään vain kun tulokset rajataan ohjattavuuden

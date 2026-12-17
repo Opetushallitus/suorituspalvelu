@@ -2,7 +2,7 @@ package fi.oph.suorituspalvelu
 
 import fi.oph.suorituspalvelu.business.LahtokouluTyyppi.VUOSILUOKKA_9
 import fi.oph.suorituspalvelu.business.SuoritusTila.VALMIS
-import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, AmmatillinenPerustutkinto, AvainArvoYliajo, EBArvosana, EBLaajuus, EBOppiaine, EBOppiaineenOsasuoritus, EBTutkinto, GeneerinenOpiskeluoikeus, HarkinnanvaraisuusYliajo, Koodi, Lahdejarjestelma, Lahtokoulu, Opiskeluoikeus, ParserVersions, PerusopetuksenOpiskeluoikeus, PerusopetuksenOppimaara, SuoritusTila}
+import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, AmmatillinenPerustutkinto, AvainArvoYliajo, EBArvosana, EBLaajuus, EBOppiaine, EBOppiaineenOsasuoritus, EBTutkinto, GeneerinenOpiskeluoikeus, HarkinnanvaraisuusYliajo, KantaOperaatiot, Koodi, Lahdejarjestelma, Lahtokoulu, Opiskeluoikeus, ParserVersions, PerusopetuksenOpiskeluoikeus, PerusopetuksenOppimaara, SuoritusTila}
 import fi.oph.suorituspalvelu.integration.client.{AtaruPermissionRequest, AtaruPermissionResponse, DateParam, HakemuspalveluClientImpl, KoutaHaku, KoutaHakukohde, Ohjausparametrit, OpintopolkuVastaanotto, Organisaatio, OrganisaatioNimi, PaateltyAlkamiskausi, RetryConfig, VTSClient, VanhaTarjontaHaku, VanhaTarjontaHakukohde, Vastaanotot}
 import fi.oph.suorituspalvelu.integration.{HakukohderyhmaIntegration, OnrHenkiloPerustiedot, OnrIntegration, OnrMasterHenkilo, PersonOidsWithAliases, TarjontaIntegration}
 import fi.oph.suorituspalvelu.mankeli.{AvainArvoConstants, HarkinnanvaraisuudenSyy}
@@ -283,7 +283,7 @@ class UIResourceIntegraatioTest extends BaseIntegraatioTesti {
       .andReturn()
 
     // vuosi näkyvissä edelleen opolla koska suoritus kesken
-    Assertions.assertEquals(VuodetSuccessResponse(java.util.List.of(valmistumisvuosi.toString)),
+    Assertions.assertEquals(VuodetSuccessResponse(java.util.List.of(valmistumisvuosi.toString), KantaOperaatiot.arvioituValmistumisvuosi(LocalDate.now).toString),
       objectMapper.readValue(result.getResponse.getContentAsString(Charset.forName("UTF-8")), classOf[VuodetSuccessResponse]))
 
     //Tarkistetaan että auditloki täsmää
@@ -344,7 +344,7 @@ class UIResourceIntegraatioTest extends BaseIntegraatioTesti {
       .andReturn()
 
     // vuosi näkyvissä edelleen opolla koska suoritus kesken
-    Assertions.assertEquals(VuodetSuccessResponse(java.util.List.of(valmistumisvuosi.toString)),
+    Assertions.assertEquals(VuodetSuccessResponse(java.util.List.of(valmistumisvuosi.toString), KantaOperaatiot.arvioituValmistumisvuosi(LocalDate.now).toString),
       objectMapper.readValue(result.getResponse.getContentAsString(Charset.forName("UTF-8")), classOf[VuodetSuccessResponse]))
 
     //Tarkistetaan että auditloki täsmää

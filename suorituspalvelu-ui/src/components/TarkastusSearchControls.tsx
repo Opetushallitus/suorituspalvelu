@@ -15,7 +15,6 @@ import { SpinnerIcon } from './SpinnerIcon';
 import { useEffect } from 'react';
 import { only } from 'remeda';
 import { StyledSearchControls } from './StyledSearchControls';
-import { getCurrentYear } from '@/lib/common';
 
 const OphSelectWithLoading = ({
   isLoading,
@@ -88,27 +87,27 @@ const VuosiSelectField = ({
 > & { oppilaitosOid?: string }) => {
   const { t } = useTranslations();
 
-  const { data: vuodetOptions, isLoading } = useApiQuery(
+  const { data: vuodet, isLoading } = useApiQuery(
     queryOptionsGetOppilaitosVuosiOptions({ oppilaitosOid }),
   );
 
   const { setSearchParams } = useOppilaitoksenOppijatSearchParamsState();
 
   useEffect(() => {
-    if (oppilaitosOid && vuodetOptions && !isLoading) {
+    if (oppilaitosOid && vuodet && !isLoading) {
       const isCurrentValueValid =
-        value && vuodetOptions.some((opt) => opt.value === value);
+        value && vuodet.options.some((opt) => opt.value === value);
       if (!isCurrentValueValid) {
-        setSearchParams({ vuosi: getCurrentYear() }, { replace: true });
+        setSearchParams({ vuosi: vuodet.oletusVuosi }, { replace: true });
       }
     }
-  }, [oppilaitosOid, value, vuodetOptions, isLoading, setSearchParams]);
+  }, [oppilaitosOid, value, vuodet, isLoading, setSearchParams]);
 
   return (
     <OphSelectWithLoading
       isLoading={isLoading}
       sx={{ minWidth: '150px' }}
-      options={vuodetOptions ?? []}
+      options={vuodet?.options ?? []}
       placeholder={t('select.valitse')}
       value={value ?? ''}
       disabled={!oppilaitosOid}

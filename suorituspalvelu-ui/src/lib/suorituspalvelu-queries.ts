@@ -17,7 +17,6 @@ import {
 import { useApiQuery, useApiSuspenseQuery } from './http-client';
 import { useTranslations } from '@/hooks/useTranslations';
 import { prop, sortBy, unique } from 'remeda';
-import { getCurrentYear } from './common';
 
 export const queryOptionsGetOppija = (tunniste?: string) =>
   queryOptions({
@@ -139,14 +138,14 @@ export const queryOptionsGetOppilaitosVuosiOptions = ({
     queryKey: ['getOppilaitosVuodet', oppilaitosOid],
     queryFn: () => getOppilaitosVuodet({ oppilaitosOid }),
     enabled: Boolean(oppilaitosOid),
-    select: (data) => {
-      // Kuluva kalenterivuosi säilyy valittavana myös syksyllä, vaikka keskeneräiset ysit valmistuvat ensi vuonna.
-      const vuodet = [...(data ?? []), getCurrentYear()];
-      vuodet.sort((a, b) => b.localeCompare(a));
-      return unique(vuodet).map((vuosi) => ({
-        label: vuosi,
-        value: vuosi,
-      }));
+    select: ({ vuodet, oletusVuosi }) => {
+      // Oletusvuosi on aina valittavissa, vaikka sille ei (vielä) olisi oppilaita.
+      const valittavat = unique([...vuodet, oletusVuosi]);
+      valittavat.sort((a, b) => b.localeCompare(a));
+      return {
+        oletusVuosi,
+        options: valittavat.map((vuosi) => ({ label: vuosi, value: vuosi })),
+      };
     },
   });
 

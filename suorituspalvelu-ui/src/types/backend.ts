@@ -826,6 +826,7 @@ export interface IVuodetFailureResponse {
 
 export interface IVuodetSuccessResponse {
   vuodet: string[];
+  oletusVuosi: string;
 }
 
 export interface IYOKoe {
