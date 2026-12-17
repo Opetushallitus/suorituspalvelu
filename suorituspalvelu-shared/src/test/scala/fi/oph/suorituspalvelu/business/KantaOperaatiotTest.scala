@@ -81,12 +81,8 @@ class KantaOperaatiotTest {
       .dataSource(getDatasource())
       .outOfOrder(true)
       .load()
-    try
-      val result = flyway.migrate()
-      LOG.info(result.migrationsExecuted + "")
-    catch
-      case e: Throwable =>
-        LOG.error(e.getMessage)
+    val result = flyway.migrate()
+    LOG.info(result.migrationsExecuted + "")
 
   @AfterEach def teardownTest(): Unit = {
     Await.result(database.run(
@@ -672,6 +668,56 @@ class KantaOperaatiotTest {
 
     Assertions.assertEquals(loppu1, loppu2)
 
+  @Test def testPaataversionVoimassaoloPoistaaLahtokoulut(): Unit =
+    val henkiloNumero = "1.2.246.562.24.99988877766"
+    val tuvaOppilaitosOid = "1.2.246.562.10.95136889433"
+    val syotettyOppilaitosOid = "1.2.246.562.10.95136889434"
+    val tuva = Lahtokoulu(LocalDate.parse("2025-08-10"), None, tuvaOppilaitosOid, Some(2026), "TUVA", SuoritusTila.KESKEN, None, LahtokouluTyyppi.TUVA)
+    // käsin syötetty keskeneräinen oppimäärä on henkilön uusin lähtökoulu
+    val syotetty = Lahtokoulu(LocalDate.parse("2025-10-01"), None, syotettyOppilaitosOid, Some(2026), "9A", SuoritusTila.KESKEN, None, LahtokouluTyyppi.VUOSILUOKKA_9)
+
+    val koskiVersio = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.KOSKI, Seq.empty, Seq.empty, Instant.now(), "1.2.3", Some(1))
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(koskiVersio.get, Set.empty, Seq(tuva), 1)
+    val syotettyVersio = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.SYOTETTY_PERUSOPETUS, Seq.empty, Seq.empty, Instant.now(), "SYOTETTY", None)
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(syotettyVersio.get, Set.empty, Seq(syotetty), 1)
+
+    // syötetty oppimäärä katkaisee TUVA-koulun näkyvyyden
+    val ajanhetki = LocalDate.parse("2025-12-01")
+    Assertions.assertEquals(Set.empty, this.kantaOperaatiot.haeLahtokoulunOppilaat(ajanhetki, true, tuvaOppilaitosOid, Some(2026), None, false, false, Set(TUVA)))
+    Assertions.assertEquals(Set((henkiloNumero, Some("9A"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(ajanhetki, true, syotettyOppilaitosOid, Some(2026), None, false, false, Set(VUOSILUOKKA_9)))
+    Assertions.assertEquals(Set(tuva, syotetty), this.kantaOperaatiot.haeLahtokoulut(Set(henkiloNumero)))
+
+    // kun syötetty suoritus poistetaan, myös sen lähtökoulu poistuu
+    Assertions.assertTrue(this.kantaOperaatiot.paataVersionVoimassaolo(syotettyVersio.get.tunniste))
+
+    // TUVA-koulu näkee henkilön jälleen, eikä henkilö näy enää poistetun suorituksen koulun listalla
+    Assertions.assertEquals(Set((henkiloNumero, Some("TUVA"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(ajanhetki, true, tuvaOppilaitosOid, Some(2026), None, false, false, Set(TUVA)))
+    Assertions.assertEquals(Set.empty, this.kantaOperaatiot.haeLahtokoulunOppilaat(ajanhetki, true, syotettyOppilaitosOid, Some(2026), None, false, false, Set(VUOSILUOKKA_9)))
+    // muiden versioiden lähtökoulut säilyvät
+    Assertions.assertEquals(Set(tuva), this.kantaOperaatiot.haeLahtokoulut(Set(henkiloNumero)))
+    Assertions.assertEquals(Map(henkiloNumero -> Set(tuva)), this.kantaOperaatiot.haeLahtokoulutHenkiloittain(Set(henkiloNumero)))
+
+  @Test def testPaataversionVoimassaoloPoistaaEdellisenVersionLahtokoulut(): Unit =
+    val henkiloNumero = "1.2.246.562.24.99988877766"
+    val syotetty = Lahtokoulu(LocalDate.parse("2025-10-01"), None, "1.2.246.562.10.95136889433", Some(2026), "9A", SuoritusTila.KESKEN, None, LahtokouluTyyppi.VUOSILUOKKA_9)
+    val oppiaine = Lahtokoulu(LocalDate.parse("2025-10-01"), None, "1.2.246.562.10.95136889434", Some(2026), "9B", SuoritusTila.KESKEN, None, LahtokouluTyyppi.VUOSILUOKKA_9)
+
+    val versio1 = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.SYOTETTY_PERUSOPETUS, Seq("{}"), Seq.empty, Instant.now(), "SYOTETTY", None)
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(versio1.get, Set.empty, Seq(syotetty), 1)
+    // saman henkilön toisen lähteen lähtökoulu ei kuulu poistettavaan avaimeen
+    val oppiaineVersio = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.SYOTETYT_OPPIAINEET, Seq("{}"), Seq.empty, Instant.now(), "SYOTETTY", None)
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(oppiaineVersio.get, Set.empty, Seq(oppiaine), 1)
+
+    // suoritusta muokataan, mutta lähtökoulujen tallennus epäonnistuu, joten taulussa on edellisen version lähtökoulut
+    // edellisen version tunnisteella
+    val versio2 = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.SYOTETTY_PERUSOPETUS, Seq("""{"muokattu": true}"""), Seq.empty, Instant.now(), "SYOTETTY", None)
+    Assertions.assertTrue(versio2.isDefined)
+    Assertions.assertEquals(Set(syotetty, oppiaine), this.kantaOperaatiot.haeLahtokoulut(Set(henkiloNumero)))
+
+    // kun suoritus poistetaan, myös edellisen version lähtökoulut poistuvat koska niillä ei enää ole voimassaolevaa versiota
+    Assertions.assertTrue(this.kantaOperaatiot.paataVersionVoimassaolo(versio2.get.tunniste))
+    Assertions.assertEquals(Set(oppiaine), this.kantaOperaatiot.haeLahtokoulut(Set(henkiloNumero)))
+
   @Test def testHaeOhjattavatOppijat(): Unit =
     val henkiloNumero = "1.2.246.562.24.99988877766"
     val oppilaitosOid = "1.2.246.562.10.95136889433"
@@ -750,6 +796,7 @@ class KantaOperaatiotTest {
       "2027-09-01" -> 2028
     ).foreach { case (paiva, valmistumisvuosi) =>
       val nykyhetki = LocalDate.parse(paiva)
+      Assertions.assertEquals(valmistumisvuosi, KantaOperaatiot.arvioituValmistumisvuosi(nykyhetki), paiva)
       Assertions.assertEquals(Set(valmistumisvuosi.toString), kantaOperaatiot.haeVuodet(nykyhetki, false, oppilaitosOid, Some(Set(VUOSILUOKKA_9))), paiva)
       (2026 to 2029).foreach { vuosi =>
         val oppijat = kantaOperaatiot.haeLahtokoulunOppilaat(nykyhetki, false, oppilaitosOid, Some(vuosi), None, false, false, Set(VUOSILUOKKA_9))
@@ -809,8 +856,13 @@ class KantaOperaatiotTest {
     ), ParserVersions.KOSKI)
 
     Seq(
-      ("2027-01-31", true, true),
+      // 9A näkyy rajattuna vain 9B:n alkamista edeltävään päivään asti
+      ("2026-08-17", true, true),
+      ("2026-08-18", true, false),
+      // 9B:n alkaminen katkaisee jälkitarkastelun jo ennen seuraavan vuoden tammikuun loppua
+      ("2027-01-31", true, false),
       ("2027-02-01", true, false),
+      // ilman ohjattavuusrajausta 9A näkyy aina
       ("2027-02-01", false, true)
     ).foreach { case (paiva, rajaaOhjattavuudenMukaan, valmisNakyy) =>
       val nykyhetki = LocalDate.parse(paiva)
@@ -838,10 +890,70 @@ class KantaOperaatiotTest {
       Lahtokoulu(LocalDate.parse("2024-10-01"), None, uusiOppilaitosOid, Some(valmistumisVuosi), "9B", SuoritusTila.KESKEN, None, LahtokouluTyyppi.VUOSILUOKKA_9)
     ), 1)
 
-    // henkilö näkyy joulukuussa edelleen molempien koulujen oppilaslistalla koska opolla oikeus tarkastaa tilanne seuraavan tammikuun loppuun
-    Assertions.assertEquals(Set((henkiloNumero, Some("9A"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-12-01"), true, vanhaOppilaitosOid, Some(valmistumisVuosi), None, false, false, Set(VUOSILUOKKA_9)))
-    // ja luonnollisesti näkyy myös uuden koulun listalla
+    // henkilö näkyy vanhan koulun listalla vielä uuden lähtökoulun alkamista edeltävänä päivänä
+    Assertions.assertEquals(Set((henkiloNumero, Some("9A"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-09-30"), true, vanhaOppilaitosOid, Some(valmistumisVuosi), None, false, false, Set(VUOSILUOKKA_9)))
+    // mutta ei enää uuden lähtökoulun alkamispäivänä eikä sen jälkeen, vaikka seuraavan vuoden tammikuun loppu ei ole vielä mennyt
+    Assertions.assertEquals(Set.empty, this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-10-01"), true, vanhaOppilaitosOid, Some(valmistumisVuosi), None, false, false, Set(VUOSILUOKKA_9)))
+    Assertions.assertEquals(Set.empty, this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-12-01"), true, vanhaOppilaitosOid, Some(valmistumisVuosi), None, false, false, Set(VUOSILUOKKA_9)))
+    // sama koskee rajaimia
+    Assertions.assertEquals(Set(valmistumisVuosi.toString), this.kantaOperaatiot.haeVuodet(LocalDate.parse("2024-09-30"), true, vanhaOppilaitosOid, Some(Set(VUOSILUOKKA_9))))
+    Assertions.assertEquals(Set.empty, this.kantaOperaatiot.haeVuodet(LocalDate.parse("2024-12-01"), true, vanhaOppilaitosOid, Some(Set(VUOSILUOKKA_9))))
+    Assertions.assertEquals(Set("9A"), this.kantaOperaatiot.haeLuokat(LocalDate.parse("2024-09-30"), true, vanhaOppilaitosOid, valmistumisVuosi, Some(Set(VUOSILUOKKA_9))))
+    Assertions.assertEquals(Set.empty, this.kantaOperaatiot.haeLuokat(LocalDate.parse("2024-12-01"), true, vanhaOppilaitosOid, valmistumisVuosi, Some(Set(VUOSILUOKKA_9))))
+    // uuden koulun listalla henkilö näkyy
     Assertions.assertEquals(Set((henkiloNumero, Some("9B"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-12-01"), true, uusiOppilaitosOid, Some(valmistumisVuosi), None, false, false, Set(VUOSILUOKKA_9)))
+
+  @Test def testHaeOhjattavatOppijatSamatPaivamaaratOvatRinnakkaisia(): Unit =
+    val henkiloNumero = "1.2.246.562.24.99988877766"
+    val oppilaitosOid1 = "1.2.246.562.10.95136889433"
+    val oppilaitosOid2 = "1.2.246.562.10.95136889434"
+
+    val versio = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.KOSKI, Seq.empty, Seq.empty, Instant.now(), "1.2.3", Some(1))
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(versio.get, Set.empty, Seq(
+      Lahtokoulu(LocalDate.parse("2024-08-18"), None, oppilaitosOid1, Some(2025), "9A", SuoritusTila.KESKEN, None, LahtokouluTyyppi.VUOSILUOKKA_9),
+      Lahtokoulu(LocalDate.parse("2024-08-18"), None, oppilaitosOid2, Some(2025), "9B", SuoritusTila.KESKEN, None, LahtokouluTyyppi.VUOSILUOKKA_9)
+    ), 1)
+
+    // lähtökoulut joilla on sama alku- ja loppupäivä eivät katkaise toisiaan (vastaa KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations-päättelyä)
+    Assertions.assertEquals(Set((henkiloNumero, Some("9A"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-12-01"), true, oppilaitosOid1, Some(2025), None, false, false, Set(VUOSILUOKKA_9)))
+    Assertions.assertEquals(Set((henkiloNumero, Some("9B"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-12-01"), true, oppilaitosOid2, Some(2025), None, false, false, Set(VUOSILUOKKA_9)))
+
+  @Test def testHaeOhjattavatOppijatLoppuEnnenAlkuaEiKatkaise(): Unit =
+    val henkiloNumero = "1.2.246.562.24.99988877766"
+    val tuvaOppilaitosOid = "1.2.246.562.10.95136889433"
+    val syotettyOppilaitosOid = "1.2.246.562.10.95136889434"
+
+    val koskiVersio = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.KOSKI, Seq.empty, Seq.empty, Instant.now(), "1.2.3", Some(1))
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(koskiVersio.get, Set.empty, Seq(
+      Lahtokoulu(LocalDate.parse("2025-08-10"), None, tuvaOppilaitosOid, Some(2026), "TUVA", SuoritusTila.KESKEN, None, LahtokouluTyyppi.TUVA)
+    ), 1)
+    // käsin syötetty vanha oppimäärä: alkupäivä on syöttöpäivä ja loppupäivä aiempi vahvistuspäivä
+    val syotettyVersio = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.SYOTETTY_PERUSOPETUS, Seq.empty, Seq.empty, Instant.now(), "SYOTETTY", None)
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(syotettyVersio.get, Set.empty, Seq(
+      Lahtokoulu(LocalDate.parse("2025-10-01"), Some(LocalDate.parse("2020-06-01")), syotettyOppilaitosOid, Some(2025), "9A", SuoritusTila.VALMIS, None, LahtokouluTyyppi.VUOSILUOKKA_9)
+    ), 1)
+
+    // syötetty oppimäärä ei katkaise TUVA-koulun näkyvyyttä vaikka sen alkupäivä on myöhempi (vastaa KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations-päättelyä)
+    Assertions.assertEquals(Set((henkiloNumero, Some("TUVA"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2025-12-01"), true, tuvaOppilaitosOid, Some(2026), None, false, false, Set(TUVA)))
+    Assertions.assertEquals(Set("TUVA"), this.kantaOperaatiot.haeLuokat(LocalDate.parse("2025-12-01"), true, tuvaOppilaitosOid, 2026, Some(Set(TUVA))))
+    // eikä henkilö näy syötetyn oppimäärän koulun listalla koska jälkitarkastelu on päättynyt
+    Assertions.assertEquals(Set.empty, this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2025-12-01"), true, syotettyOppilaitosOid, Some(2025), None, false, false, Set(VUOSILUOKKA_9)))
+
+  @Test def testHaeOhjattavatOppijatSeuraavaLahtokouluEriTyyppia(): Unit =
+    val henkiloNumero = "1.2.246.562.24.99988877766"
+    val vanhaOppilaitosOid = "1.2.246.562.10.95136889433"
+    val uusiOppilaitosOid = "1.2.246.562.10.95136889434"
+
+    val versio = this.kantaOperaatiot.tallennaJarjestelmaVersio(henkiloNumero, Lahdejarjestelma.KOSKI, Seq.empty, Seq.empty, Instant.now(), "1.2.3", Some(1))
+    this.kantaOperaatiot.tallennaVersioonLiittyvatEntiteetit(versio.get, Set.empty, Seq(
+      Lahtokoulu(LocalDate.parse("2023-08-18"), Some(LocalDate.parse("2024-06-01")), vanhaOppilaitosOid, Some(2024), "9A", SuoritusTila.VALMIS, None, LahtokouluTyyppi.VUOSILUOKKA_9),
+      Lahtokoulu(LocalDate.parse("2024-08-10"), None, uusiOppilaitosOid, Some(2025), "TUVA", SuoritusTila.KESKEN, None, LahtokouluTyyppi.TUVA)
+    ), 1)
+
+    // viimeisin lähtökoulu on ysiluokka kunnes TUVA alkaa, joten jälkitarkastelu on voimassa
+    Assertions.assertEquals(Set((henkiloNumero, Some("9A"))), this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-08-09"), true, vanhaOppilaitosOid, Some(2024), None, false, false, Set(VUOSILUOKKA_9)))
+    // katkaisu tehdään myös kun seuraava lähtökoulu on eri tyyppiä kuin mitä haetaan
+    Assertions.assertEquals(Set.empty, this.kantaOperaatiot.haeLahtokoulunOppilaat(LocalDate.parse("2024-08-10"), true, vanhaOppilaitosOid, Some(2024), None, false, false, Set(VUOSILUOKKA_9)))
 
   @Test def testHaeOhjattavatOppijatSeuraavaHelmikuu(): Unit =
     val henkiloNumero = "1.2.246.562.24.99988877766"

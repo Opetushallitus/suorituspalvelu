@@ -15,7 +15,7 @@ import scala.concurrent.duration.{Duration, DurationInt}
 import org.slf4j.LoggerFactory
 import fi.oph.suorituspalvelu.util.DBUtil.runBlocking
 
-import java.time.{Instant, LocalDate}
+import java.time.{Instant, LocalDate, Month}
 import java.util.UUID
 import com.fasterxml.jackson.dataformat.xml.XmlMapper
 import fi.oph.suorituspalvelu.mankeli.HarkinnanvaraisuudenSyy
@@ -50,6 +50,14 @@ case class SiirtotiedostoOperaatio(
 )
 
 object KantaOperaatiot {
+
+  /**
+   * Keskeneräisen ysiluokan arvioitu valmistumisvuosi määräytyy nykyhetken lukuvuodesta: ennen elokuuta kuluva vuosi,
+   * elokuusta alkaen seuraava vuosi. Sama vuosi on tarkastusnäkymän vuosirajaimen oletusarvo.
+   */
+  def arvioituValmistumisvuosi(nykyhetki: LocalDate): Int =
+    if (nykyhetki.getMonth.compareTo(Month.AUGUST) >= 0) nykyhetki.getYear + 1
+    else nykyhetki.getYear
 
   val MAPPER: ObjectMapper = {
     val mapper = new ObjectMapper()
@@ -477,13 +485,38 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
       .map(json => MAPPER.readValue(json, classOf[VersioEntiteetti])).headOption
 
   private def haeLahtokoulunOppilaatStatement(nykyhetki: LocalDate, rajaaOhjattavuudenMukaan: Boolean, oppilaitosOid: String, valmistumisVuosi: Option[Int], luokka: Option[String], kesken: Boolean, arvosanaPuuttuu: Boolean, lahtokouluTyypit: Option[Set[LahtokouluTyyppi]]): slick.jdbc.SQLActionBuilder = {
-    val arvioituValmistumisvuosi =
-      if (nykyhetki.getMonthValue >= 8) nykyhetki.getYear + 1
-      else nykyhetki.getYear
+    val arvioituValmistumisvuosi = KantaOperaatiot.arvioituValmistumisvuosi(nykyhetki)
+
+    // Lähtökoulun näkyvyys päättyy heti kun henkilön ajallisesti seuraava lähtökoulu (mikä tahansa oppilaitos ja tyyppi) on
+    // alkanut, ks. KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations. Ehto lisätään vain kun tulokset rajataan ohjattavuuden
+    // mukaan, ja ylätason AND-ehtona jotta kyselyoptimoija voi toteuttaa sen anti-joinina.
+    //
+    // Lähtökoulu jonka loppupäivä on ennen alkupäivää ei katkaise muita. Tällainen syntyy kun virkailija syöttää käsin jo
+    // vahvistetun oppimäärän (alkupäivä on syöttöpäivä, loppupäivä aiempi vahvistuspäivä), eikä se kuvaa siirtymistä uuteen
+    // kouluun. Ilman rajausta vanhan oppimäärän syöttäminen poistaisi henkilön nykyisen koulun listalta.
+    //
+    // Katkaisu huomioi vain samalle henkilö-oidille tallennetut lähtökoulut, koska aliakset ovat vain ONR:ssä:
+    //  - Tarkastusnäkymän henkilölistalta toiselle oidille tallennetun lähtökoulun katkaisemat henkilöt poistetaan
+    //    jälkikäteen ONR:stä haettujen aliasten perusteella (ks. UIService.haeOhjattavat).
+    //  - Rajaimissa (vuodet, luokat) aliaksia ei huomioida, koska ne pitäisi hakea koko oppilaitoksen henkilöille
+    //    jokaisella rajainten latauksella. Rajain voi siis harvinaisessa tapauksessa tarjota vuoden tai luokan jonka
+    //    listalta henkilö on poistettu.
+    val seuraavaEiAlkanut =
+      if (rajaaOhjattavuudenMukaan)
+        sql"""
+          AND NOT EXISTS (
+            SELECT 1 FROM lahtokoulut seuraava
+            WHERE seuraava.henkilo_oid=l.henkilo_oid
+            AND (seuraava.suorituksen_alku, COALESCE(seuraava.suorituksen_loppu, 'infinity'::date)) > (l.suorituksen_alku, COALESCE(l.suorituksen_loppu, 'infinity'::date))
+            AND seuraava.suorituksen_alku <= ${nykyhetki.toString}::date
+            AND (seuraava.suorituksen_loppu IS NULL OR seuraava.suorituksen_loppu >= seuraava.suorituksen_alku)
+          )"""
+      else sql""
 
     sql"""
         WITH
-        -- Muodostetaan oppilaslistojen vuosirajaukset ja valinnainen ohjattavuuden näkyvyysraja.
+        -- Muodostetaan oppilaslistojen vuosirajaukset ja valinnainen ohjattavuuden näkyvyysraja, ts. päättymispäivää
+        -- seuraavan vuoden tammikuun loppuun, tai siihen asti kun henkilön seuraava lähtökoulu alkaa.
         henkilot_loppu AS NOT MATERIALIZED (
           SELECT
             henkilo_oid,
@@ -505,31 +538,44 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
               ELSE ARRAY[valmistumisvuosi]
             END as vuodet,
             luokka,
+            suorituksen_alku,
+            suoritustyyppi,
             CASE
               WHEN suorituksen_loppu IS NULL THEN 'infinity'::date
               ELSE (SELECT DATE_TRUNC('year', suorituksen_loppu) + INTERVAL '1 year 1 months') -- ohjausvastuun loppua seuraavan vuoden tammikuun loppu
             END as loppu
-          FROM lahtokoulut
+          FROM lahtokoulut l
           WHERE oppilaitos_oid=$oppilaitosOid
           AND (${luokka.isEmpty} OR luokka=${luokka.getOrElse("")})
           AND (${!kesken} OR (tila=${SuoritusTila.KESKEN.toString} AND suoritustyyppi=${LahtokouluTyyppi.VUOSILUOKKA_9.toString})) -- kesken-vipu tehty opoja varten => näytetään vain ysejä
           AND (${!arvosanaPuuttuu} OR (arvosanapuuttuu AND tila=${SuoritusTila.VALMIS.toString} AND suoritustyyppi=${LahtokouluTyyppi.VUOSILUOKKA_9.toString})) -- arvosanaPuuttuu-vipu tehty opoja varten => näytetään vain ysejä
-          AND (${lahtokouluTyypit.isEmpty} OR suoritustyyppi = ANY(ARRAY[#${lahtokouluTyypit.map(_.map(p => s"'$p'").mkString(",")).getOrElse("")}]::varchar[]))
+          AND (${lahtokouluTyypit.isEmpty} OR suoritustyyppi = ANY(ARRAY[#${lahtokouluTyypit.map(_.map(p => s"'$p'").mkString(",")).getOrElse("")}]::varchar[]))""".concat(seuraavaEiAlkanut).concat(sql"""
         )
         -- Haetaan oppilaitoksen oppilaat vuosi- ja muiden rajausten perusteella.
-        SELECT henkilo_oid, luokka, vuodet
+        SELECT henkilo_oid, luokka, vuodet, suorituksen_alku, suoritustyyppi
         FROM henkilot_loppu
         WHERE (${!rajaaOhjattavuudenMukaan} OR loppu > ${nykyhetki.toString}::date)
           AND (${valmistumisVuosi.isEmpty} OR vuodet @> ARRAY[#${valmistumisVuosi.getOrElse(0)}])
-       """
+       """)
   }
 
   /**
    * Palauttaa oppilaitoksen oppilaat valmistumisvuoden ja muiden hakurajausten perusteella.
    * Keskeneräisen ysiluokan arvioitu valmistumisvuosi määräytyy nykyhetken lukuvuodesta:
    * ennen elokuuta kuluva vuosi, elokuusta alkaen seuraava vuosi.
-   * Jos ohjattavuusrajaus on käytössä, päättyneiden suoritusten jälkitarkastelu sallitaan
-   * päättymisvuotta seuraavan tammikuun loppuun. Uuden suorituksen alkaminen ei päätä jälkitarkastelua.
+   *
+   * Jos ohjattavuusrajaus on käytössä, palautetaan vain henkilöt jotka lähettävien katselijalla on oikeus nähdä
+   * tarkastusnäkymässä ohjausvelvollisuuden tai jälkitarkastelun perusteella:
+   *  - Ohjausvelvollisuudella on alkamispäivä (tämä on tyypillisesti perusteena olevan suorituksen alkamispäivä)
+   *  - Ohjausvelvollisuuden perusteena olevan suorituksen valmistumisen tai keskeytymisen jälkeen lähettävien katselijoilla
+   *    on oikeus tarkastaa henkilön tilanne loppumisvuotta seuraavan vuoden tammikuun loppuun asti (jälkitarkastelu)
+   *  - Näkyvyys (ohjausvelvollisuus tai jälkitarkastelu) päättyy heti sinä päivänä kun henkilö aloittaa ajallisesti seuraavassa
+   *    lähtökoulussa (mikä tahansa oppilaitos ja lähtökoulutyyppi), eli jälkitarkastelu koskee vain henkilön viimeisintä
+   *    lähtökoulua. Sama sääntö on toteutettu henkilökohtaista tarkistusta varten, ks. [[fi.oph.suorituspalvelu.parsing.koski.KoskiUtil.luoTarkastusnakymanLahtokouluAuthorizations]].
+   *    Katkaisu tehdään vain saman henkilö-oidin lähtökoulujen perusteella. Lähtökoulu jonka loppupäivä on ennen
+   *    alkupäivää (käsin syötetty, jo vahvistettu oppimäärä) ei katkaise muita. Aliaksille tallennetut lähtökoulut
+   *    huomioidaan tarkastusnäkymän henkilölistassa palvelukerroksessa.
+   *  - Nykyhetki-parametrin avulla tarkastelu voidaan tehdä tietyllä ajanhetkellä, esim perusopetuksen jälkeisen koulutuksen yhteishaun leikkuripäivänä
    *
    * @param nykyhetki             tarkastelupäivä sekä valmistumisvuoden että näkyvyyden laskentaan
    * @param rajaaOhjattavuudenMukaan rajataanko tulokset oppilaitoksen ohjausvelvollisuuden tai jälkitarkastelun piiriin
@@ -550,8 +596,29 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
     arvosanaPuuttuu: Boolean,
     lahtokouluTyypit: Set[LahtokouluTyyppi]
   ): Set[(String, Option[String])] = {
-    val s = haeLahtokoulunOppilaatStatement(nykyhetki, rajaaOhjattavuudenMukaan, oppilaitosOid, valmistumisVuosi, luokka, kesken, arvosanaPuuttuu, Some(lahtokouluTyypit))
-    db.runBlocking(s.as[(String, Option[String])], DB_TIMEOUT).toSet
+    haeLahtokoulunOppilaidenLahtokoulut(nykyhetki, rajaaOhjattavuudenMukaan, oppilaitosOid, valmistumisVuosi, luokka, kesken, arvosanaPuuttuu, lahtokouluTyypit)
+      .map(o => (o.henkiloOid, o.luokka))
+  }
+
+  /**
+   * Sama haku kuin [[haeLahtokoulunOppilaat]], mutta palauttaa myös tiedot joilla osuman perusteena oleva lähtökoulu
+   * voidaan yksilöidä (alkupäivä ja tyyppi).
+   */
+  def haeLahtokoulunOppilaidenLahtokoulut(
+    nykyhetki: LocalDate,
+    rajaaOhjattavuudenMukaan: Boolean,
+    oppilaitosOid: String,
+    valmistumisVuosi: Option[Int],
+    luokka: Option[String],
+    kesken: Boolean,
+    arvosanaPuuttuu: Boolean,
+    lahtokouluTyypit: Set[LahtokouluTyyppi]
+  ): Set[LahtokoulunOppilas] = {
+    val s = sql"""SELECT henkilo_oid, luokka, suorituksen_alku::text, suoritustyyppi FROM (""".concat(
+      haeLahtokoulunOppilaatStatement(nykyhetki, rajaaOhjattavuudenMukaan, oppilaitosOid, valmistumisVuosi, luokka, kesken, arvosanaPuuttuu, Some(lahtokouluTyypit))).concat(
+      sql""") AS oppilaat""")
+    db.runBlocking(s.as[(String, Option[String], String, String)], DB_TIMEOUT)
+      .map((henkiloOid, luokka, alku, tyyppi) => LahtokoulunOppilas(henkiloOid, luokka, LocalDate.parse(alku), LahtokouluTyyppi.valueOf(tyyppi))).toSet
   }
 
   /**
@@ -592,6 +659,27 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
         """).as[String], DB_TIMEOUT)
       .map(data => MAPPER.readValue(data, classOf[Lahtokoulu])).toSet
 
+  def haeLahtokoulutHenkiloittain(henkiloOidit: Set[String]): Map[String, Set[Lahtokoulu]] =
+    db.runBlocking(
+        (sql"""
+          SELECT
+            henkilo_oid,
+            jsonb_build_object(
+              'suorituksenAlku', suorituksen_alku,
+              'suorituksenLoppu', suorituksen_loppu,
+              'oppilaitosOid', oppilaitos_oid,
+              'valmistumisvuosi', valmistumisvuosi,
+              'luokka', luokka,
+              'tila', tila,
+              'arvosanaPuuttuu', arvosanapuuttuu,
+              'suoritusTyyppi', suoritustyyppi
+            )::text AS data
+          FROM lahtokoulut
+          WHERE henkilo_oid=ANY(${henkiloOidit.toSeq})
+        """).as[(String, String)], DB_TIMEOUT)
+      .map((henkiloOid, data) => (henkiloOid, MAPPER.readValue(data, classOf[Lahtokoulu])))
+      .groupMap(_._1)(_._2).view.mapValues(_.toSet).toMap
+
   def haePKOppilaitokset(lahtokouluTyypit: Set[LahtokouluTyyppi]): Set[String] =
     db.runBlocking(
       sql"""
@@ -606,10 +694,37 @@ class KantaOperaatiot(db: JdbcDatabaseDef) {
       sql""") AS henkilotjaluokat""")
     db.runBlocking(s.as[(String, String)], DB_TIMEOUT).toSet
 
+  /**
+   * Päättää version voimassaolon ilman että tilalle tallennetaan uutta versiota (käsin syötetyn suorituksen poisto), ja
+   * poistaa samalla versioon liittyvät lähtökoulut.
+   *
+   * Lähtökoulut-taulua luetaan tarkistamatta onko versio voimassa (tarkastusnäkymän lista ja rajaimet, seuraavan lähtökoulun
+   * aiheuttama katkaisu, aliasten lähtökoulut, hakemuspalvelulle palautettavat lähtökoulut), joten taulussa saa olla vain
+   * voimassaolevien versioiden lähtökouluja. Kun versio korvataan uudella, vanhat lähtökoulut poistetaan uuden version
+   * tallennuksen yhteydessä (ks. tallennaVersioonLiittyvatEntiteetit). Poistossa uutta versiota ei tule, joten lähtökoulut
+   * pitää poistaa tässä. Muuten poistettu suoritus näkyisi edelleen lähtökouluna ja katkaisisi henkilön muiden lähtökoulujen
+   * näkyvyyden.
+   *
+   * Lähtökoulut poistetaan samalla avaimella (henkilö, lähdejärjestelmä, lähdetunniste) jolla ne tallennetaan, ei version
+   * tunnisteella. Version tallennus ja sen lähtökoulujen tallennus ovat eri transaktioissa, joten jos jälkimmäinen epäonnistuu,
+   * taulussa on edellisen version lähtökoulut edellisen version tunnisteella. Päätettävä versio on aina avaimensa ainoa
+   * voimassaoleva versio (voimassaolon tarkistus alla ja versiot-taulun exclusion constraint), joten päättämisen jälkeen
+   * millään avaimen lähtökoululla ei ole voimassaolevaa versiota.
+   *
+   * @param tunniste  päätettävän version tunniste
+   * @return          true jos voimassaolo päätettiin, false jos versio ei ollut voimassa (tai sitä ei ole)
+   */
   def paataVersionVoimassaolo(tunniste: UUID): Boolean =
     LOG.info(s"päätetään version $tunniste voimassaolo")
-    val voimassaolo = sqlu"""UPDATE versiot SET voimassaolo=tstzrange(lower(voimassaolo), now()) WHERE tunniste=${tunniste.toString}::uuid AND upper(voimassaolo)='infinity'::timestamptz"""
-    db.runBlocking(voimassaolo, DB_TIMEOUT)>0
+    val paataVoimassaoloAction = sql"""
+          UPDATE versiot SET voimassaolo=tstzrange(lower(voimassaolo), now())
+          WHERE tunniste=${tunniste.toString}::uuid AND upper(voimassaolo)='infinity'::timestamptz
+          RETURNING henkilo_oid, lahdejarjestelma, lahdetunniste""".as[(String, String, String)]
+    val poistaLahtokoulutAction = paataVoimassaoloAction.flatMap(avaimet =>
+      DBIO.sequence(avaimet.map((henkiloOid, lahdejarjestelma, lahdetunniste) =>
+        sqlu"""DELETE FROM lahtokoulut WHERE henkilo_oid=$henkiloOid AND lahdejarjestelma=$lahdejarjestelma AND lahdetunniste=$lahdetunniste"""))
+        .map(_ => avaimet.nonEmpty))
+    db.runBlocking(poistaLahtokoulutAction.transactionally, DB_TIMEOUT)
 
   def haeHenkilonYliajot(henkiloOid: String, hakuOid: String): Seq[AvainArvoYliajo] = {
     db.runBlocking(

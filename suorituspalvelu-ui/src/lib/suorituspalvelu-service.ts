@@ -283,7 +283,7 @@ export const getOppilaitosVuodet = async ({
   const res = await client.get<IVuodetSuccessResponse>(
     `${config.routes.suorituspalvelu.vuodetUrl}/${oppilaitosOid}`,
   );
-  return res.data?.vuodet ?? [];
+  return res.data;
 };
 
 export const getOppilaitosVuosiLuokat = async ({

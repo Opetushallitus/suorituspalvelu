@@ -60,7 +60,9 @@ trait VuodetResponse()
 
 case class VuodetSuccessResponse(
   @(Schema @field)(example = "2025", requiredMode = RequiredMode.REQUIRED)
-  @BeanProperty vuodet: java.util.List[String]
+  @BeanProperty vuodet: java.util.List[String],
+  @(Schema @field)(description = "Vuosirajaimen oletusarvo: ennen elokuuta kuluva vuosi, elokuusta alkaen seuraava vuosi. Ei välttämättä sisälly vuosiin.", example = "2026", requiredMode = RequiredMode.REQUIRED)
+  @BeanProperty oletusVuosi: String
 ) extends VuodetResponse
 
 case class VuodetFailureResponse(
