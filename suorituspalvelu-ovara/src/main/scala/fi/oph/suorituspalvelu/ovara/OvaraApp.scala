@@ -72,7 +72,7 @@ class OvaraRunner extends CommandLineRunner {
         errorMessage,
         Map("valintadata" -> paivittaisetTulos.onnistuneet, "opiskeluoikeudet" -> opiskeluoikeudetOnnistuneet)
       )
-      // Valmistumismerkintä CloudWatchin lokimetriikkaa varten: cloud-basen suorituspalvelu-metrics-stack
+      // Valmistumismerkintä CloudWatchin lokimetriikkaa varten: cloud-basen ovara-metrics-stack
       // hälyttää, jos tätä riviä ei ole lokitettu määräajassa. Lokitetaan vain loppuun asti ajetusta
       // operaatiosta (ei silloin kun ajo ohitetaan käynnissä olevan operaation takia tai se kaatuu).
       LOG.logOperation(LogMetricsOperation.OVARASIIRTOTIEDOSTOT)
