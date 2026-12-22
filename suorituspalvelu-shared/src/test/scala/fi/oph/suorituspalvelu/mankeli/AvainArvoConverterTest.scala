@@ -6,7 +6,7 @@ import fi.oph.suorituspalvelu.business.testsupport.TestUtil.buildDummyKoodistoPr
 import fi.oph.suorituspalvelu.integration.KoskiIntegration
 import fi.oph.suorituspalvelu.integration.client.{AtaruValintalaskentaHakemus, Hakutoive, Koodisto, KoutaHaku}
 import fi.oph.suorituspalvelu.util.KoodistoProvider
-import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, AmmatillinenPerustutkinto, DIAArvosana, DIALaajuus, DIAOppiaine, DIAOppiaineenKoesuoritus, DIATutkinto, DIAVastaavuustodistuksenTiedot, EBArvosana, EBLaajuus, EBOppiaine, EBOppiaineenOsasuoritus, EBTutkinto, GeneerinenOpiskeluoikeus, Koodi, Laajuus, Lahtokoulu, Opiskeluoikeus, Oppilaitos, PerusopetuksenOpiskeluoikeus, PerusopetuksenOppiaine, PerusopetuksenOppimaara, PerusopetuksenOppimaaranOppiaineidenSuoritus, PerusopetuksenYksilollistaminen, SuoritusTila, Telma, TestDataUtil, Tuva, VapaaSivistystyo}
+import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, AmmatillinenPerustutkinto, DIAArvosana, DIALaajuus, DIAOppiaine, DIAOppiaineenKoesuoritus, DIATutkinto, DIAVastaavuustodistuksenTiedot, EBArvosana, EBLaajuus, EBOppiaine, EBOppiaineenOsasuoritus, EBTutkinto, GeneerinenOpiskeluoikeus, Koodi, Laajuus, Lahtokoulu, LisapistekoulutuksenOsasuoritus, Opiskeluoikeus, Oppilaitos, PerusopetuksenOpiskeluoikeus, PerusopetuksenOppiaine, PerusopetuksenOppimaara, PerusopetuksenOppimaaranOppiaineidenSuoritus, PerusopetuksenYksilollistaminen, SuoritusTila, Telma, TestDataUtil, Tuva, VapaaSivistystyo}
 import fi.oph.suorituspalvelu.mankeli.{AvainArvoConstants, AvainArvoContainer, AvainArvoConverter, HakemuksenHarkinnanvaraisuus, HakemusConverter, HakutoiveenHarkinnanvaraisuus, HarkinnanvaraisuudenSyy}
 import fi.oph.suorituspalvelu.parsing.koski.{Kielistetty, KoskiLisatiedot, KoskiParser, KoskiToSuoritusConverter}
 import fi.oph.suorituspalvelu.parsing.ytr.{YtrParser, YtrToSuoritusConverter}
@@ -1169,7 +1169,8 @@ class AvainArvoConverterTest {
       suoritusVuosi,
       Koodi("FI", "kieli", Some(1)),
       Some (Laajuus(26, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None)),
-      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), TELMA.defaultLuokka.get, VALMIS, None, TELMA))
+      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), TELMA.defaultLuokka.get, VALMIS, None, TELMA)),
+      List(LisapistekoulutuksenOsasuoritus(26, Some(LocalDate.of(suoritusVuosi, 5, 15))))
     )
 
     val telmaOikeus = AmmatillinenOpiskeluoikeus(
@@ -1219,7 +1220,8 @@ class AvainArvoConverterTest {
       suoritusVuosi,
       Koodi("FI", "kieli", Some(1)),
       Some(Laajuus(24, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None)),
-      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), TELMA.defaultLuokka.get, VALMIS, None, TELMA))
+      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), TELMA.defaultLuokka.get, VALMIS, None, TELMA)),
+      List(LisapistekoulutuksenOsasuoritus(24, Some(LocalDate.of(suoritusVuosi, 5, 15))))
     )
 
     val telmaOikeus = AmmatillinenOpiskeluoikeus(
@@ -1263,7 +1265,8 @@ class AvainArvoConverterTest {
       suoritusVuosi,
       Koodi("FI", "kieli", Some(1)),
       Some(Laajuus(26, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None)),
-      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), TELMA.defaultLuokka.get, VALMIS, None, TELMA))
+      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), TELMA.defaultLuokka.get, VALMIS, None, TELMA)),
+      List(LisapistekoulutuksenOsasuoritus(26, Some(LocalDate.of(suoritusVuosi, 5, 15))))
     )
 
     val haku = KoutaHaku(
@@ -1311,7 +1314,8 @@ class AvainArvoConverterTest {
       keskeytysPaivamaara = None,
       suoritusVuosi,
       Some(Laajuus(38, Koodi("4", "opintojenlaajusyksikkö", Some(1)), None, None)),
-      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), "tuva", VALMIS, None, TUVA))
+      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), "tuva", VALMIS, None, TUVA)),
+      List(LisapistekoulutuksenOsasuoritus(38, Some(LocalDate.of(suoritusVuosi, 5, 15))))
     )
 
     val tuvaOikeus = GeneerinenOpiskeluoikeus(
@@ -1361,7 +1365,8 @@ class AvainArvoConverterTest {
       keskeytysPaivamaara = None,
       suoritusVuosi,
       None,
-      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), "tuva", VALMIS, None, TUVA))
+      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), "tuva", VALMIS, None, TUVA)),
+      List.empty
     )
 
     val oikeudet = Seq(GeneerinenOpiskeluoikeus(
@@ -1400,7 +1405,8 @@ class AvainArvoConverterTest {
       keskeytysPaivamaara = None,
       suoritusVuosi,
       Some(Laajuus(22, Koodi("4", "opintojenlaajusyksikkö", Some(1)), None, None)),
-      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), "tuva", VALMIS, None, TUVA))
+      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), "tuva", VALMIS, None, TUVA)),
+      List(LisapistekoulutuksenOsasuoritus(22, Some(LocalDate.of(suoritusVuosi, 5, 15))))
     )
 
     val haku = KoutaHaku(
@@ -1450,7 +1456,9 @@ class AvainArvoConverterTest {
       suoritusVuosi,
       Some(Laajuus(28, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None)),
       Koodi("FI", "kieli", Some(1)),
-      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), VAPAA_SIVISTYSTYO.defaultLuokka.get, SuoritusTila.VALMIS, None, VAPAA_SIVISTYSTYO))
+      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), VAPAA_SIVISTYSTYO.defaultLuokka.get, SuoritusTila.VALMIS, None, VAPAA_SIVISTYSTYO)),
+      List(LisapistekoulutuksenOsasuoritus(28, Some(LocalDate.of(suoritusVuosi, 5, 15)))),
+      Some(Laajuus(28, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None))
     )
 
     val opistovuosiOikeus = GeneerinenOpiskeluoikeus(
@@ -1501,7 +1509,9 @@ class AvainArvoConverterTest {
       suoritusVuosi,
       Some(Laajuus(22, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None)),
       Koodi("FI", "kieli", Some(1)),
-      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), VAPAA_SIVISTYSTYO.defaultLuokka.get, SuoritusTila.VALMIS, None, VAPAA_SIVISTYSTYO))
+      List(Lahtokoulu(LocalDate.parse("2021-01-01"), Some(LocalDate.parse("2022-05-15")), "1.2.3.4", Some(2022), VAPAA_SIVISTYSTYO.defaultLuokka.get, SuoritusTila.VALMIS, None, VAPAA_SIVISTYSTYO)),
+      List(LisapistekoulutuksenOsasuoritus(22, Some(LocalDate.of(suoritusVuosi, 5, 15)))),
+      Some(Laajuus(22, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None))
     )
 
     val opistovuosiOikeus = GeneerinenOpiskeluoikeus(
@@ -2896,5 +2906,165 @@ class AvainArvoConverterTest {
     val converterResult = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), opiskeluoikeudet, Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = Some(2022)), None, Map.empty)
     Assertions.assertEquals(Some("true"), converterResult.getAvainArvoMap().get(AvainArvoConstants.opistovuosiSuoritettuKey))
     Assertions.assertEquals(Some("2021"), converterResult.getAvainArvoMap().get(AvainArvoConstants.opistovuosiSuoritusvuosiKey))
+  }
+
+  private def lisapisteSelite(result: AvainArvoConverterResults, avain: String): String =
+    result.paatellytArvot.find(_.avain == avain).map(_.selitteet.mkString(" ")).getOrElse("")
+
+  @Test def testTuvaKynnysYlittyyOsasuoritustenArvioinneistaEnnenVahvistusta(): Unit = {
+    // Suoritus vahvistettu 2027, mutta minimilaajuus 19 täyttyi jo 2026-12-15 hyväksytyillä osasuorituksilla (12 + 8 = 20)
+    val tuva = TestDataUtil.getTestTuva(
+      laajuusArvo = Some(26),
+      vahvistusPaivamaara = Some(LocalDate.parse("2027-05-20")),
+      suoritusVuosi = 2027,
+      kerryttavatOsasuoritukset = Some(List(
+        LisapistekoulutuksenOsasuoritus(6, Some(LocalDate.parse("2027-03-01"))),
+        LisapistekoulutuksenOsasuoritus(8, Some(LocalDate.parse("2026-12-15"))),
+        LisapistekoulutuksenOsasuoritus(12, Some(LocalDate.parse("2026-10-01")))
+      )))
+    val opiskeluoikeudet: Seq[Opiskeluoikeus] = Seq(
+      getToisenAsteenPeruskoulutusOpiskeluoikeus(LocalDate.parse("2018-06-01")),
+      TestDataUtil.getTestGeneerinenOpiskeluoikeus(Set(tuva))
+    )
+
+    val converterResult = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), opiskeluoikeudet, Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = Some(2027)), None, Map.empty)
+    Assertions.assertEquals(Some("true"), converterResult.getAvainArvoMap().get(AvainArvoConstants.tuvaSuoritettuKey))
+    Assertions.assertEquals(Some("2026"), converterResult.getAvainArvoMap().get(AvainArvoConstants.tuvaSuoritusvuosiKey))
+    val selite = lisapisteSelite(converterResult, AvainArvoConstants.tuvaSuoritettuKey)
+    Assertions.assertTrue(selite.contains("2026-12-15"), s"Odotettiin kynnyksen ylittäneen osasuorituksen arviointipäivää selitteeseen, saatiin: $selite")
+  }
+
+  @Test def testVSTKynnysYlittynytLiianVanhanaVaikkaVahvistusTuore(): Unit = {
+    // Vahvistus 2027, mutta minimilaajuus 26.5 täyttyi jo 2025 (15 + 12 = 27). Hakuvuonna 2027 vaaditaan vähintään 2026.
+    val vst = TestDataUtil.getTestVapaaSivistystyo(
+      laajuusArvo = Some(32),
+      vahvistusPaivamaara = Some(LocalDate.parse("2027-05-20")),
+      suoritusVuosi = 2027,
+      kerryttavatOsasuoritukset = Some(List(
+        LisapistekoulutuksenOsasuoritus(15, Some(LocalDate.parse("2025-03-01"))),
+        LisapistekoulutuksenOsasuoritus(12, Some(LocalDate.parse("2025-11-01"))),
+        LisapistekoulutuksenOsasuoritus(5, Some(LocalDate.parse("2027-02-01")))
+      )))
+    val opiskeluoikeudet: Seq[Opiskeluoikeus] = Seq(
+      getToisenAsteenPeruskoulutusOpiskeluoikeus(LocalDate.parse("2018-06-01")),
+      TestDataUtil.getTestGeneerinenOpiskeluoikeus(Set(vst))
+    )
+
+    val converterResult = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), opiskeluoikeudet, Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = Some(2027)), None, Map.empty)
+    Assertions.assertEquals(Some("false"), converterResult.getAvainArvoMap().get(AvainArvoConstants.opistovuosiSuoritettuKey))
+    Assertions.assertEquals(None, converterResult.getAvainArvoMap().get(AvainArvoConstants.opistovuosiSuoritusvuosiKey))
+    val selite = lisapisteSelite(converterResult, AvainArvoConstants.opistovuosiSuoritettuKey)
+    Assertions.assertTrue(selite.contains("liian vanha"), s"Odotettiin liian vanhasta kertovaa selitettä, saatiin: $selite")
+  }
+
+  @Test def testTelmaKynnysKertyyUseanSuorituksenOsasuorituksista(): Unit = {
+    // Osasuoritukset summataan suoritusten yli arviointipäivien järjestyksessä: 2025-12-01 (10) + 2026-02-01 (10) + 2026-04-01 (10) = 30 >= 25
+    val telma1 = TestDataUtil.getTestTelma(suoritusVuosi = 2026, kerryttavatOsasuoritukset = Some(List(
+      LisapistekoulutuksenOsasuoritus(10, Some(LocalDate.parse("2025-12-01"))),
+      LisapistekoulutuksenOsasuoritus(10, Some(LocalDate.parse("2026-04-01")))
+    )))
+    val telma2 = TestDataUtil.getTestTelma(suoritusVuosi = 2027, kerryttavatOsasuoritukset = Some(List(
+      LisapistekoulutuksenOsasuoritus(10, Some(LocalDate.parse("2026-02-01"))),
+      LisapistekoulutuksenOsasuoritus(10, Some(LocalDate.parse("2027-02-01")))
+    )))
+    val opiskeluoikeudet: Seq[Opiskeluoikeus] = Seq(
+      getToisenAsteenPeruskoulutusOpiskeluoikeus(LocalDate.parse("2018-06-01")),
+      TestDataUtil.getTestAmmatillinenOpiskeluoikeus(Set(telma1)),
+      TestDataUtil.getTestAmmatillinenOpiskeluoikeus(Set(telma2))
+    )
+
+    val converterResult = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), opiskeluoikeudet, Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = Some(2027)), None, Map.empty)
+    Assertions.assertEquals(Some("true"), converterResult.getAvainArvoMap().get(AvainArvoConstants.telmaSuoritettuKey))
+    Assertions.assertEquals(Some("2026"), converterResult.getAvainArvoMap().get(AvainArvoConstants.telmaSuoritusvuosiKey))
+  }
+
+  @Test def testTelmaKertymispaivaPuuttuuKaytetaanSuoritusvuotta(): Unit = {
+    // Kynnyksen (25) ylittävälle osasuoritukselle ei ole kertymispäivää (hyväksytty arviointi ilman päivää vahvistamattomassa
+    // suorituksessa), joten käytetään suorituksen suoritusvuotta 2027
+    val telma = TestDataUtil.getTestTelma(suoritusVuosi = 2027, kerryttavatOsasuoritukset = Some(List(
+      LisapistekoulutuksenOsasuoritus(20, Some(LocalDate.parse("2026-05-01"))),
+      LisapistekoulutuksenOsasuoritus(10, None)
+    )))
+    val opiskeluoikeudet: Seq[Opiskeluoikeus] = Seq(
+      getToisenAsteenPeruskoulutusOpiskeluoikeus(LocalDate.parse("2018-06-01")),
+      TestDataUtil.getTestAmmatillinenOpiskeluoikeus(Set(telma))
+    )
+
+    val converterResult = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), opiskeluoikeudet, Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = Some(2027)), None, Map.empty)
+    Assertions.assertEquals(Some("true"), converterResult.getAvainArvoMap().get(AvainArvoConstants.telmaSuoritettuKey))
+    Assertions.assertEquals(Some("2027"), converterResult.getAvainArvoMap().get(AvainArvoConstants.telmaSuoritusvuosiKey))
+    val selite = lisapisteSelite(converterResult, AvainArvoConstants.telmaSuoritettuKey)
+    Assertions.assertTrue(selite.contains("kertymispäivää ei voitu päätellä"), s"Odotettiin puuttuvasta kertymispäivästä kertovaa selitettä, saatiin: $selite")
+  }
+
+  private def arvioinnitonVSTAineisto(): Seq[Opiskeluoikeus] = {
+    // Aineisto on ajalta ennen kuin KOSKI toimitti VST-osasuorituksille arviointeja: osasuorituksilla (yht. 53 op) ei ole
+    // arviointeja, vaikka suoritus on vahvistettu 2024-05-25.
+    val splitData = KoskiIntegration.splitKoskiDataByHenkilo(this.getClass.getResourceAsStream("/1_2_246_562_24_75291104630.json")).toList
+    val koskiOpiskeluoikeudet = splitData.flatMap(henkilo => {
+      henkilo.opiskeluoikeudet.flatMap {
+        case Right(oo) => KoskiToSuoritusConverter.parseOpiskeluoikeudet(Seq(KoskiParser.parseKoskiData(oo.data)), DUMMY_KOODISTOPROVIDER)
+        case Left(exception) => Assertions.fail(exception)
+      }
+    })
+    koskiOpiskeluoikeudet :+ getToisenAsteenPeruskoulutusOpiskeluoikeus(LocalDate.parse("2018-06-01"))
+  }
+
+  @Test def testArvioinnitonVSTVersioOikeuttaaLisapisteisiinEnnen2027Hakuja(): Unit = {
+    // Vanha sääntö laskee kaikkien osasuoritusten laajuuden arvioinneista riippumatta ja käyttää vahvistusvuotta
+    val converterResult = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), arvioinnitonVSTAineisto(), Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = Some(2025)), None, Map.empty)
+    Assertions.assertEquals(Some("true"), converterResult.getAvainArvoMap().get(AvainArvoConstants.opistovuosiSuoritettuKey))
+    Assertions.assertEquals(Some("2024"), converterResult.getAvainArvoMap().get(AvainArvoConstants.opistovuosiSuoritusvuosiKey))
+  }
+
+  @Test def testArvioinnitonVSTVersioKerryttaaLaajuuttaVahvistuspaivana2027Hauista(): Unit = {
+    // Osasuoritussäännössä vahvistetun suorituksen arvioimattomat osasuoritukset kerryttävät laajuutta vahvistuspäivänä,
+    // joten minimilaajuus täyttyy 2024, mikä on hakuvuonna 2027 liian vanha.
+    val converterResult = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), arvioinnitonVSTAineisto(), Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = Some(2027)), None, Map.empty)
+    Assertions.assertEquals(Some("false"), converterResult.getAvainArvoMap().get(AvainArvoConstants.opistovuosiSuoritettuKey))
+    Assertions.assertEquals(None, converterResult.getAvainArvoMap().get(AvainArvoConstants.opistovuosiSuoritusvuosiKey))
+    val selite = lisapisteSelite(converterResult, AvainArvoConstants.opistovuosiSuoritettuKey)
+    Assertions.assertTrue(selite.contains("saavutettiin vuonna 2024 (osasuorituksen kertymispäivä 2024-05-25), mikä on liian vanha"), s"Odotettiin vahvistuspäivänä kertyneestä laajuudesta kertovaa selitettä, saatiin: $selite")
+  }
+
+  @Test def testOsasuoritussaantoKaytossaVasta2027Hauista(): Unit = {
+    // Suoritus vahvistettu 2026, mutta minimilaajuus 19 täyttyi hyväksytyillä osasuorituksilla jo 2025-12-15 (12 + 8 = 20)
+    val tuva = TestDataUtil.getTestTuva(
+      laajuusArvo = Some(26),
+      vahvistusPaivamaara = Some(LocalDate.parse("2026-05-20")),
+      suoritusVuosi = 2026,
+      kerryttavatOsasuoritukset = Some(List(
+        LisapistekoulutuksenOsasuoritus(12, Some(LocalDate.parse("2025-10-01"))),
+        LisapistekoulutuksenOsasuoritus(8, Some(LocalDate.parse("2025-12-15"))),
+        LisapistekoulutuksenOsasuoritus(6, Some(LocalDate.parse("2026-03-01")))
+      )))
+    val opiskeluoikeudet: Seq[Opiskeluoikeus] = Seq(
+      getToisenAsteenPeruskoulutusOpiskeluoikeus(LocalDate.parse("2018-06-01")),
+      TestDataUtil.getTestGeneerinenOpiskeluoikeus(Set(tuva))
+    )
+
+    // Hakuvuosi 2026: vanha sääntö, suoritusvuosi on vahvistusvuosi 2026
+    val result2026 = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), opiskeluoikeudet, Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = Some(2026)), None, Map.empty)
+    Assertions.assertEquals(Some("true"), result2026.getAvainArvoMap().get(AvainArvoConstants.tuvaSuoritettuKey))
+    Assertions.assertEquals(Some("2026"), result2026.getAvainArvoMap().get(AvainArvoConstants.tuvaSuoritusvuosiKey))
+    Assertions.assertEquals("Tuva-suoritusten yhteislaajuus on 26 ja minimilaajuus saavutettiin vuonna 2026.", lisapisteSelite(result2026, AvainArvoConstants.tuvaSuoritettuKey))
+
+    // Hakuvuosi 2027: osasuoritussääntö, suoritusvuosi 2025 on liian vanha (vähintään 2026 vaaditaan)
+    val result2027 = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), opiskeluoikeudet, Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = Some(2027)), None, Map.empty)
+    Assertions.assertEquals(Some("false"), result2027.getAvainArvoMap().get(AvainArvoConstants.tuvaSuoritettuKey))
+    Assertions.assertEquals(None, result2027.getAvainArvoMap().get(AvainArvoConstants.tuvaSuoritusvuosiKey))
+    Assertions.assertEquals("Tuva-suoritusten osasuoritusten minimilaajuus saavutettiin vuonna 2025 (osasuorituksen kertymispäivä 2025-12-15), mikä on liian vanha (vähintään 2026 vaaditaan).",
+      lisapisteSelite(result2027, AvainArvoConstants.tuvaSuoritettuKey))
+  }
+
+  @Test def testOsasuoritussaantoKaytossaJosHakuvuosiPuuttuu(): Unit = {
+    val opiskeluoikeudet: Seq[Opiskeluoikeus] = Seq(
+      getToisenAsteenPeruskoulutusOpiskeluoikeus(LocalDate.parse("2018-06-01")),
+      TestDataUtil.getTestGeneerinenOpiskeluoikeus(Set(TestDataUtil.getTestTuva(laajuusArvo = Some(8), suoritusVuosi = 2022)))
+    )
+
+    val converterResult = AvainArvoConverter.convertOpiskeluoikeudet(BASE_HAKEMUS.personOid, Some(BASE_HAKEMUS), opiskeluoikeudet, Seq.empty, DEFAULT_LEIKKURIPVM, DEFAULT_KOUTA_HAKU.copy(hakuvuosi = None), None, Map.empty)
+    val selite = lisapisteSelite(converterResult, AvainArvoConstants.tuvaSuoritettuKey)
+    Assertions.assertTrue(selite.startsWith("Tuva-suoritusten osasuoritusten"), s"Odotettiin osasuoritussäännön selitettä, saatiin: $selite")
   }
 }

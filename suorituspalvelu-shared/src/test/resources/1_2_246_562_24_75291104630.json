@@ -8,6 +8,8 @@
     "opiskeluoikeudet": [
       {
         "oppijaOid": "1.2.246.562.24.75291104630",
+        "versionumero": 1,
+        "aikaleima": "2024-07-11T17:26:57.316654",
         "tyyppi": {
           "koodiarvo": "aikuistenperusopetus",
           "nimi": {
@@ -278,6 +280,8 @@
       },
       {
         "oppijaOid": "1.2.246.562.24.75291104630",
+        "versionumero": 1,
+        "aikaleima": "2024-07-11T17:26:57.316654",
         "tyyppi": {
           "koodiarvo": "vapaansivistystyonkoulutus",
           "nimi": {

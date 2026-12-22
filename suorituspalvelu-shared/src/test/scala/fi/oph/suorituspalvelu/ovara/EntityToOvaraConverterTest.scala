@@ -79,7 +79,7 @@ class EntityToOvaraConverterTest {
       oppilaitos = OPPILAITOS, koskiTila = koodi("kt"), supaTila = SuoritusTila.VALMIS,
       aloitusPaivamaara = LocalDate.of(2023, 8, 1), vahvistusPaivamaara = Some(LocalDate.of(2024, 6, 1)),
       keskeytysPaivamaara = None,
-      suoritusVuosi = 2024, hyvaksyttyLaajuus = Some(LAAJUUS), lahtokoulut = List(LAHTOKOULU)
+      suoritusVuosi = 2024, hyvaksyttyLaajuus = Some(LAAJUUS), lahtokoulut = List(LAHTOKOULU), kerryttavatOsasuoritukset = List.empty
     )
     val oo = GeneerinenOpiskeluoikeus(UUID.randomUUID(), "1.2.246.562.15.0001", koodi("tuva"), "1.2.246.562.10.1", Set(tuva), None, List.empty)
     val converted = EntityToOvaraConverter.getGeneerisetOpiskeluoikeudet(Seq((META, oo))).head
@@ -451,8 +451,8 @@ class EntityToOvaraConverterTest {
     val eb = EBTutkinto(UUID.randomUUID(), kielistetty("eb"), koodi("e"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, Some(LocalDate.of(2022, 8, 1)), Some(LocalDate.of(2024, 6, 1)), None, Seq(ebOa))
     val ibOa = IBOppiaineSuoritus(UUID.randomUUID(), kielistetty("ibOa"), koodi("iboa"), Some(IBOppiaineRyhma(kielistetty("ryhma"), koodi("r1"))), Some(IBArvosana(koodi("6"), hyvaksytty = true)), Some(IBLaajuus(BigDecimal(150), koodi("h"))), Some(koodi("EN")), Some(koodi("EN")), Some(koodi("HL")))
     val ib = IBTutkinto(UUID.randomUUID(), kielistetty("ib"), koodi("i"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, Some(LocalDate.of(2022, 8, 1)), Some(LocalDate.of(2024, 6, 1)), None, Some(koodi("EN")), Seq(ibOa))
-    val tuva = Tuva(UUID.randomUUID(), kielistetty("tuva"), koodi("tk"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, Some(LAAJUUS), List(LAHTOKOULU))
-    val vst = VapaaSivistystyo(UUID.randomUUID(), kielistetty("vst"), koodi("vk"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, Some(LAAJUUS), koodi("FI"), List(LAHTOKOULU))
+    val tuva = Tuva(UUID.randomUUID(), kielistetty("tuva"), koodi("tk"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, Some(LAAJUUS), List(LAHTOKOULU), List.empty)
+    val vst = VapaaSivistystyo(UUID.randomUUID(), kielistetty("vst"), koodi("vk"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, Some(LAAJUUS), koodi("FI"), List(LAHTOKOULU), List.empty, Some(LAAJUUS))
 
     val oo = GeneerinenOpiskeluoikeus(UUID.randomUUID(), "1.2.246.562.15.0004", koodi("gen"), "1.2.246.562.10.1", Set(lop, dia, eb, ib, tuva, vst), Some(KOSKI_TILA), List(OO_JAKSO))
     val out = EntityToOvaraConverter.getGeneerisetOpiskeluoikeudet(Seq((META, oo))).head
@@ -487,7 +487,7 @@ class EntityToOvaraConverterTest {
     val toi = AmmatillinenTutkintoOsittainen(UUID.randomUUID(), kielistetty("to"), koodi("tok"), OPPILAITOS, koodi("kt"), SuoritusTila.KESKEN, Some(LocalDate.of(2023, 1, 1)), None, None, Some(BigDecimal(4.0)), Some("1.2.246.562.15.0099"), koodi("st"), koodi("FI"), Seq(OSA))
     val at = AmmattiTutkinto(UUID.randomUUID(), kielistetty("at"), koodi("atk"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, Some(LocalDate.of(2022, 1, 1)), Some(LocalDate.of(2024, 6, 1)), None, koodi("st"), koodi("FI"))
     val eat = ErikoisAmmattiTutkinto(UUID.randomUUID(), kielistetty("eat"), koodi("eatk"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, Some(LocalDate.of(2022, 1, 1)), Some(LocalDate.of(2024, 6, 1)), None, koodi("FI"))
-    val telma = Telma(UUID.randomUUID(), kielistetty("telma"), koodi("tek"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, koodi("FI"), Some(LAAJUUS), List(LAHTOKOULU))
+    val telma = Telma(UUID.randomUUID(), kielistetty("telma"), koodi("tek"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS, LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, koodi("FI"), Some(LAAJUUS), List(LAHTOKOULU), List.empty)
     val amm = AmmatillinenOpiskeluoikeus(UUID.randomUUID(), "1.2.246.562.15.0005", OPPILAITOS, Set(pt, toi, at, eat, telma), Some(KOSKI_TILA), List(OO_JAKSO))
 
     val out = EntityToOvaraConverter.getAmmatillisetOpiskeluoikeudet(Seq((META, amm))).head
@@ -564,15 +564,15 @@ class EntityToOvaraConverterTest {
     val lkPvo   = lk(LocalDate.of(2024, 8, 5), LahtokouluTyyppi.PERUSOPETUKSEEN_VALMISTAVA_OPETUS, "005")
 
     val tuva = Tuva(UUID.randomUUID(), kielistetty("tuva"), koodi("tk"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS,
-      LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, Some(LAAJUUS), List(lkTuva))
+      LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, Some(LAAJUUS), List(lkTuva), List.empty)
     val vst = VapaaSivistystyo(UUID.randomUUID(), kielistetty("vst"), koodi("vk"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS,
-      LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, Some(LAAJUUS), koodi("FI"), List(lkVst))
+      LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, Some(LAAJUUS), koodi("FI"), List(lkVst), List.empty, Some(LAAJUUS))
     // PerusopetukseenValmistavaOpetus elää GeneerinenOpiskeluoikeus-puolella (ks. KoskiUtil.getLahtokouluMetadata).
     val pvo = PerusopetukseenValmistavaOpetus(List(lkPvo))
     val genOo = GeneerinenOpiskeluoikeus(UUID.randomUUID(), "1.2.246.562.15.0011", koodi("gen"), "1.2.246.562.10.1", Set(tuva, vst, pvo), None, List.empty)
 
     val telma = Telma(UUID.randomUUID(), kielistetty("telma"), koodi("tek"), OPPILAITOS, koodi("kt"), SuoritusTila.VALMIS,
-      LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, koodi("FI"), Some(LAAJUUS), List(lkTelma))
+      LocalDate.of(2023, 8, 1), Some(LocalDate.of(2024, 6, 1)), None, 2024, koodi("FI"), Some(LAAJUUS), List(lkTelma), List.empty)
     val ammOo = AmmatillinenOpiskeluoikeus(UUID.randomUUID(), "1.2.246.562.15.0012", OPPILAITOS, Set(telma), None, List.empty)
 
     val pom = PerusopetuksenOppimaara(UUID.randomUUID(), None, OPPILAITOS, Some("9A"), koodi("kt"), SuoritusTila.VALMIS, koodi("FI"), Set(koodi("FI")),
