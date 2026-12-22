@@ -3,6 +3,7 @@ package fi.oph.suorituspalvelu.mankeli
 import fi.oph.suorituspalvelu.business.*
 import fi.oph.suorituspalvelu.integration.{OnrIntegration, TarjontaIntegration}
 import fi.oph.suorituspalvelu.integration.client.{AtaruValintalaskentaHakemus, Ensikertalaisuus, HakemuspalveluClient, KoutaHaku, VTSClient}
+import fi.oph.suorituspalvelu.yos.YosConstants
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
@@ -19,6 +20,16 @@ object EnsikertalaisuusConstants {
   val seliteKkVastaanotto = "Henkilöllä on ennen leikkuripäivämäärää vastaanotettu korkeakoulun opiskelupaikka"
   val seliteSuoritettuKkTutkintoHakemukselta = "Hakemuksella on suoritettu korkeakoulututkinto"
   val seliteSuoritettuKkTutkintoSynteettisesta = "Henkilöllä on VIRTA-järjestelmässä synteettisessä opiskeluoikeudessa ennen leikkuripäivämäärää suoritettu korkeakoulututkinto"
+
+  // Korkeakoulut, joiden opiskeluoikeudet ja niissä suoritetut tutkinnot eivät päätä ensikertalaisuutta (Högskolan på Åland).
+  // VIRTA-datassa myöntäjä on oppilaitosnumero.
+  // Ratkaiseva tekijä on tietoisesti opiskeluoikeuden myöntäjä, ei tutkinnon: poikkeuskorkeakoulun opiskeluoikeus
+  // ohitetaan kokonaan tutkintoineen, ja muun korkeakoulun opiskeluoikeudessa oleva tutkinto huomioidaan aina,
+  // vaikka tutkinnon myöntäjäksi olisi merkitty poikkeuskorkeakoulu.
+  // Näiden korkeakoulujen paikan vastaanotot ohitetaan valinta-tulos-servicen ensikertalaisuus-rajapinnassa,
+  // mutta vain Koutan hakukohteiden osalta: vanhan tarjonnan hakukohteiden vastaanotot päättävät ensikertalaisuuden.
+  // Hakemuksella ilmoitetusta tutkinnosta ei tiedetä korkeakoulua, joten se päättää ensikertalaisuuden aina.
+  val poikkeusMyontajat: Set[String] = Set(YosConstants.AHVENANMAAN_KK_OPPILAITOSNRO)
 }
 
 case class MenettamisenPeruste(peruste: String,
@@ -82,7 +93,6 @@ class EnsikertalaisuusService {
     val vtsEnsikertalaisuudet = Await.result(vtsClient.fetchEnsikertalaisuudet(allOidsForPerson.toSeq), 30.seconds)
     val henkilonVtsData = vtsEnsikertalaisuudet.filter(e => allOidsForPerson.contains(e.personOid))
 
-    val hakemusHasKkTutkintoVuosi = hakemus.exists(h => h.korkeakoulututkintoVuosi.isDefined)
     val hakemusKkTutkintoVuosi = hakemus.flatMap(h => h.korkeakoulututkintoVuosi)
     val menettamisenPeruste: Option[MenettamisenPeruste] = paatteleMenettamisenPeruste(henkiloOid, leikkuriLocalDate, kkOpiskeluoikeudet, synteettisetJossaTutkinto, henkilonVtsData, hakemusKkTutkintoVuosi)
 
@@ -108,20 +118,25 @@ class EnsikertalaisuusService {
                                          hakemusKkTutkintoVuosi: Option[Int]
                                        ): Option[MenettamisenPeruste] = {
 
+    // Poikkeuskorkeakoulujen (Högskolan på Åland) opiskeluoikeudet eivät päätä ensikertalaisuutta. Rajaus tehdään tietoisesti
+    // opiskeluoikeuden myöntäjän perusteella myös tutkintojen osalta (tarkistukset 1 ja 2), tutkinnon omaa myöntäjää ei katsota.
+    val huomioitavatKkOpiskeluoikeudet = kkOpiskeluoikeudet.filterNot(o => EnsikertalaisuusConstants.poikkeusMyontajat.contains(o.myontaja))
+    val huomioitavatSynteettisetOpiskeluoikeudet = synteettisetOpiskeluoikeudet.filterNot(o => EnsikertalaisuusConstants.poikkeusMyontajat.contains(o.myontaja))
+
     // Tarkistus 1: SuoritettuKkTutkinto
-    val suoritettuKkTutkinto = tarkistaSuoritettuKkTutkinto(kkOpiskeluoikeudet, leikkuriLocalDate)
+    val suoritettuKkTutkinto = tarkistaSuoritettuKkTutkinto(huomioitavatKkOpiskeluoikeudet, leikkuriLocalDate)
     if (suoritettuKkTutkinto.isDefined) {
       return Some(MenettamisenPeruste(EnsikertalaisuusConstants.seliteSuoritettuKkTutkinto, suoritettuKkTutkinto.get))
     }
 
     // Tarkistus 2: Synteettisessä opiskeluoikeudessa suoritettu KK-tutkinto
-    val synteettinenTutkinto = tarkistaSuoritettuKkTutkintoSynteettisista(synteettisetOpiskeluoikeudet, leikkuriLocalDate)
+    val synteettinenTutkinto = tarkistaSuoritettuKkTutkintoSynteettisista(huomioitavatSynteettisetOpiskeluoikeudet, leikkuriLocalDate)
     if (synteettinenTutkinto.isDefined) {
       return Some(MenettamisenPeruste(EnsikertalaisuusConstants.seliteSuoritettuKkTutkintoSynteettisesta, synteettinenTutkinto.get))
     }
 
     // Tarkistus 3: OpiskeluoikeusAlkanut
-    val opiskeluoikeusAlkanut = tarkistaOpiskeluoikeusAlkanut(kkOpiskeluoikeudet, leikkuriLocalDate)
+    val opiskeluoikeusAlkanut = tarkistaOpiskeluoikeusAlkanut(huomioitavatKkOpiskeluoikeudet, leikkuriLocalDate)
     if (opiskeluoikeusAlkanut.isDefined) {
       return Some(MenettamisenPeruste(EnsikertalaisuusConstants.seliteOpiskeluoikeusAlkanut, opiskeluoikeusAlkanut.get))
     }
