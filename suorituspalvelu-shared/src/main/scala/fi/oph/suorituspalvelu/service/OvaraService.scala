@@ -44,6 +44,7 @@ case class OvaraEnsikertalaisuus(
 
 case class OvaraParams(
   executionId: String = UUID.randomUUID().toString,
+  executionStartedAt: Instant = Instant.now(),
   vainAktiiviset: Boolean = true,
   windowStart: Option[Instant] = None,
   windowEnd: Option[Instant] = None
@@ -123,6 +124,7 @@ class OvaraService(
         valintaDataBatch,
         params.executionId,
         tila.valintaDataTiedostoNumero,
+        params.executionStartedAt,
         Some(haku.oid)
       )
     }
@@ -149,6 +151,7 @@ class OvaraService(
           harkinnanvaraisuusBatch,
           params.executionId,
           tila.harkinnanvaraisuusTiedostoNumero,
+          params.executionStartedAt,
           Some(haku.oid)
         )
         tila.harkinnanvaraisuusTiedostoNumero + 1
@@ -178,6 +181,7 @@ class OvaraService(
           ensikertalaisuusBatch,
           params.executionId,
           tila.ensikertalaisuusTiedostoNumero,
+          params.executionStartedAt,
           Some(haku.oid)
         )
         tila.ensikertalaisuusTiedostoNumero + 1
@@ -328,7 +332,7 @@ class OvaraService(
 
         val nextTiedostoNumero = if (records.nonEmpty) {
           LOG.info(s"(${params.executionId}) Tallennetaan opiskeluoikeus-tiedosto $tiedostoNumero, ${records.size} henkilöä")
-          siirtotiedostoClient.tallennaSiirtotiedosto("opiskeluoikeus", records, params.executionId, tiedostoNumero)
+          siirtotiedostoClient.tallennaSiirtotiedosto("opiskeluoikeus", records, params.executionId, tiedostoNumero, params.executionStartedAt)
           tiedostoNumero + 1
         } else tiedostoNumero
 

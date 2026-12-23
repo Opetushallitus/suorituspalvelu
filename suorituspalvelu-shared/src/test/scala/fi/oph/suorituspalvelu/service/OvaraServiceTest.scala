@@ -2,20 +2,23 @@ package fi.oph.suorituspalvelu.service
 
 import fi.oph.suorituspalvelu.business.{KKOpintosuoritus, KKOpiskeluoikeus, KKOpiskeluoikeusTila, KKTutkinto, KantaOperaatiot, Koodi, Lahdejarjestelma, Lahtokoulu, LahtokouluTyyppi, Opiskeluoikeus, Oppilaitos, PerusopetuksenOpiskeluoikeus, PerusopetuksenOppimaara, SuoritusTila, VersioEntiteetti}
 import fi.oph.suorituspalvelu.parsing.koski.Kielistetty
-import fi.oph.suorituspalvelu.integration.client.{AtaruHakemuksenHenkilotiedot, AtaruValintalaskentaHakemus, HakemuspalveluClient, Hakutoive, KoutaHaku, KoutaHakuaika, RetryConfig, SiirtotiedostoClient}
+import fi.oph.suorituspalvelu.integration.client.{AtaruHakemuksenHenkilotiedot, AtaruValintalaskentaHakemus, HakemuspalveluClient, Hakutoive, KoutaHaku, KoutaHakuaika, RetryConfig, SiirtotiedostoClient, SiirtotiedostoClientConfig}
 import fi.oph.suorituspalvelu.integration.{OnrIntegration, PersonOidsWithAliases}
 import fi.oph.suorituspalvelu.mankeli.{AvainArvoConstants, ConvertedAtaruHakemus, EnsikertalaisuusConstants, EnsikertalaisuusTulos, HakemuksenHarkinnanvaraisuus, HakutoiveenHarkinnanvaraisuus, HarkinnanvaraisuudenSyy, MenettamisenPeruste}
 import fi.oph.suorituspalvelu.ovara.{OvaraKoodi, OvaraLahtokoulu, OvaraLahtokouluTyyppi, OvaraPerusopetuksenOppimaara, OvaraSuoritusTila, OvaraVersioJaOpiskeluoikeudet}
 import fi.oph.suorituspalvelu.parsing.OpiskeluoikeusParsingService
 import fi.oph.suorituspalvelu.parsing.koski.Kielistetty
+import fi.vm.sade.valinta.dokumenttipalvelu.SiirtotiedostoPalvelu
+import fi.vm.sade.valinta.dokumenttipalvelu.dto.ObjectMetadata
 import org.junit.jupiter.api.{Assertions, Test}
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.TestInstance.Lifecycle
 import org.mockito.{ArgumentCaptor, Mockito}
 import org.mockito.ArgumentMatchers.{any, anyBoolean, eq => eqTo}
 
+import java.io.InputStream
 import java.time.{Instant, LocalDate}
-import java.util.UUID
+import java.util.{Collections, UUID}
 import scala.concurrent.{Await, Future}
 import scala.concurrent.duration.DurationInt
 
@@ -31,6 +34,7 @@ class OvaraServiceTest {
   val TA_HAKU_OID   = "1.2.246.562.29.00000000000000000002"
   val HAKUKOHDE_OID = "1.2.246.562.20.00000000000000000001"
   val EXECUTION_ID  = "test-execution-id"
+  val EXECUTION_STARTED_AT = Instant.parse("2026-12-11T08:30:12.345Z")
 
   val KK_HAKU = KoutaHaku(
     oid = KK_HAKU_OID,
@@ -173,9 +177,12 @@ class OvaraServiceTest {
     setupMocks(hakemuspalveluClient, onrIntegration, valintaDataService, TOISEN_ASTEEN_YHTEISHAKU,
       baseValintaData(harkinnanvaraisuudet = Some(harkinnanvaraisuus)))
 
-    val tila = Await.result(service.kasitteleHaku(TOISEN_ASTEEN_YHTEISHAKU, OvaraParams(executionId = EXECUTION_ID)), 30.seconds)
+    val tila = Await.result(service.kasitteleHaku(TOISEN_ASTEEN_YHTEISHAKU,
+      OvaraParams(executionId = EXECUTION_ID, executionStartedAt = EXECUTION_STARTED_AT)), 30.seconds)
 
     Assertions.assertEquals(2, tila.harkinnanvaraisuusTiedostoNumero)
+    Mockito.verify(service.siirtotiedostoClient).tallennaSiirtotiedosto(
+      eqTo("harkinnanvaraisuus"), any(), eqTo(EXECUTION_ID), eqTo(1), eqTo(EXECUTION_STARTED_AT), eqTo(Some(TA_HAKU_OID)))
   }
 
   @Test def testHarkinnanvaraisuudetEiTallennetaIlmanDataa(): Unit = {
@@ -216,6 +223,55 @@ class OvaraServiceTest {
     Assertions.assertEquals(1, tila.ensikertalaisuusTiedostoNumero)
   }
 
+  @Test def testSamaAloitushetkiValittyyPaivittaisilleJaOpiskeluoikeuksille(): Unit = {
+    val (service, valintaDataService, hakemuspalveluClient, onrIntegration) = buildService()
+    val (opiskeluoikeusService, kantaOperaatiot, parsingService, opiskeluoikeusSiirtotiedostoClient) = buildServiceForOpiskeluoikeudet()
+    val ensikertalaisuus = EnsikertalaisuusTulos(
+      henkiloOid = HENKILO_OID,
+      hakemusOid = Some(HAKEMUS_OID),
+      hakuOid = KK_HAKU_OID,
+      isEnsikertalainen = true,
+      menettamisenPeruste = None
+    )
+    setupMocks(hakemuspalveluClient, onrIntegration, valintaDataService, KK_HAKU,
+      baseValintaData(ensikertalaisuus = Some(ensikertalaisuus)))
+
+    Mockito.when(kantaOperaatiot.haeMuuttuneetHenkiloOidit(any(), any(), any(), any()))
+      .thenReturn(Seq((HENKILO_OID, WINDOW_HETKI)))
+      .thenReturn(Seq.empty)
+    Mockito.when(parsingService.haeSuorituksetAjanhetkella(any(), any(), anyBoolean()))
+      .thenReturn(Map(BASE_VERSIO -> Set[Opiskeluoikeus](BASE_KK_OPISKELUOIKEUS)))
+
+    val params = opiskeluoikeusParams
+    val tila = Await.result(service.kasitteleHaku(KK_HAKU, params), 30.seconds)
+    val opiskeluoikeudet = opiskeluoikeusService.muodostaOpiskeluoikeusSiirtotiedostot(params)
+
+    Assertions.assertEquals(2, tila.valintaDataTiedostoNumero)
+    Assertions.assertEquals(2, tila.ensikertalaisuusTiedostoNumero)
+    Assertions.assertEquals(1, opiskeluoikeudet)
+    Mockito.verify(service.siirtotiedostoClient).tallennaSiirtotiedosto(
+      eqTo("valintadata"), any(), eqTo(EXECUTION_ID), eqTo(1), eqTo(EXECUTION_STARTED_AT), eqTo(Some(KK_HAKU_OID)))
+    Mockito.verify(service.siirtotiedostoClient).tallennaSiirtotiedosto(
+      eqTo("ensikertalainen"), any(), eqTo(EXECUTION_ID), eqTo(1), eqTo(EXECUTION_STARTED_AT), eqTo(Some(KK_HAKU_OID)))
+    Mockito.verify(opiskeluoikeusSiirtotiedostoClient).tallennaSiirtotiedosto(
+      eqTo("opiskeluoikeus"), any(), eqTo(EXECUTION_ID), eqTo(1), eqTo(EXECUTION_STARTED_AT), any())
+  }
+
+  @Test def testAloitushetkiValittyyDokumenttipalvelulleUnixMillisekunteina(): Unit = {
+    val palvelu = Mockito.mock(classOf[SiirtotiedostoPalvelu])
+    val client = new SiirtotiedostoClient(SiirtotiedostoClientConfig("", "", "")) {
+      override lazy val siirtotiedostoPalvelu: SiirtotiedostoPalvelu = palvelu
+    }
+    Mockito.when(palvelu.saveSiirtotiedosto(any(), any(), any(), any(), any(), any(), any(), any()))
+      .thenReturn(new ObjectMetadata("key", "documentId", Collections.emptyList[String](), EXECUTION_STARTED_AT, 0L, "etag"))
+
+    client.tallennaSiirtotiedosto("valintadata", Seq("sisalto"), EXECUTION_ID, 2, EXECUTION_STARTED_AT, Some(KK_HAKU_OID))
+
+    Mockito.verify(palvelu).saveSiirtotiedosto(
+      eqTo("supa"), eqTo("valintadata"), eqTo(KK_HAKU_OID), eqTo(EXECUTION_ID), eqTo(2),
+      any[InputStream](), eqTo(2), eqTo(EXECUTION_STARTED_AT.toEpochMilli))
+  }
+
   @Test def testEpaonnistuneetHakemuksetKirjataan(): Unit = {
     val (service, valintaDataService, hakemuspalveluClient, onrIntegration) = buildService()
     Mockito.when(hakemuspalveluClient.getHaunHakijat(KK_HAKU.oid))
@@ -239,6 +295,7 @@ class OvaraServiceTest {
 
   private def opiskeluoikeusParams: OvaraParams = OvaraParams(
     executionId = EXECUTION_ID,
+    executionStartedAt = EXECUTION_STARTED_AT,
     windowStart = Some(WINDOW_START),
     windowEnd   = Some(WINDOW_END)
   )
@@ -304,7 +361,7 @@ class OvaraServiceTest {
 
     Assertions.assertEquals(1, count)
     Mockito.verify(mockSiirtotiedostoClient, Mockito.times(1))
-      .tallennaSiirtotiedosto(any(), any(), any(), any(), any())
+      .tallennaSiirtotiedosto(eqTo("opiskeluoikeus"), any(), eqTo(EXECUTION_ID), eqTo(1), eqTo(EXECUTION_STARTED_AT), any())
   }
 
   @Test def testTyhjaVersioEiTallennetaSiirtotiedostoon(): Unit = {
@@ -319,7 +376,7 @@ class OvaraServiceTest {
 
     Assertions.assertEquals(1, count)
     Mockito.verify(mockSiirtotiedostoClient, Mockito.never())
-      .tallennaSiirtotiedosto(any(), any(), any(), any(), any())
+      .tallennaSiirtotiedosto(any(), any(), any(), any(), any(), any())
   }
 
   @Test def testKaksiVersiotaSamalleHenkilolleTuottaaYhdenRecordin(): Unit = {
@@ -342,7 +399,7 @@ class OvaraServiceTest {
     // 1 henkilö → 1 record kaikilla opiskeluoikeuksilla, 1 tiedosto
     Assertions.assertEquals(1, count)
     Mockito.verify(mockSiirtotiedostoClient, Mockito.times(1))
-      .tallennaSiirtotiedosto(any(), any(), any(), any(), any())
+      .tallennaSiirtotiedosto(any(), any(), any(), any(), any(), any())
   }
 
   @Test def testHenkiloMetadataViimeisinMuutosOnSelectionQueryArvo(): Unit = {
@@ -379,7 +436,7 @@ class OvaraServiceTest {
     service.muodostaOpiskeluoikeusSiirtotiedostot(opiskeluoikeusParams)
 
     val captor = ArgumentCaptor.forClass(classOf[Seq[_]]).asInstanceOf[ArgumentCaptor[Seq[OvaraVersioJaOpiskeluoikeudet]]]
-    Mockito.verify(mockSiirtotiedostoClient).tallennaSiirtotiedosto(any(), captor.capture(), any(), any(), any())
+    Mockito.verify(mockSiirtotiedostoClient).tallennaSiirtotiedosto(any(), captor.capture(), any(), any(), any(), any())
 
     val records = captor.getValue
     Assertions.assertEquals(1, records.size)
@@ -404,7 +461,7 @@ class OvaraServiceTest {
     service.muodostaOpiskeluoikeusSiirtotiedostot(opiskeluoikeusParams)
 
     val captor = ArgumentCaptor.forClass(classOf[Seq[_]]).asInstanceOf[ArgumentCaptor[Seq[OvaraVersioJaOpiskeluoikeudet]]]
-    Mockito.verify(mockSiirtotiedostoClient).tallennaSiirtotiedosto(any(), captor.capture(), any(), any(), any())
+    Mockito.verify(mockSiirtotiedostoClient).tallennaSiirtotiedosto(any(), captor.capture(), any(), any(), any(), any())
 
     val record = captor.getValue.head
     // Sisäkkäinen rakenne säilyy ennallaan
@@ -472,7 +529,7 @@ class OvaraServiceTest {
     service.muodostaOpiskeluoikeusSiirtotiedostot(opiskeluoikeusParams)
 
     val captor = ArgumentCaptor.forClass(classOf[Seq[_]]).asInstanceOf[ArgumentCaptor[Seq[OvaraVersioJaOpiskeluoikeudet]]]
-    Mockito.verify(mockSiirtotiedostoClient).tallennaSiirtotiedosto(any(), captor.capture(), any(), any(), any())
+    Mockito.verify(mockSiirtotiedostoClient).tallennaSiirtotiedosto(any(), captor.capture(), any(), any(), any(), any())
 
     val record = captor.getValue.head
     Assertions.assertEquals(1, record.lahtokoulut.size)
@@ -561,7 +618,7 @@ class OvaraServiceTest {
     Assertions.assertEquals(3, count)
     // sivu1 (2 henkilöä) → tiedosto 1, sivu2 (1 henkilö) → tiedosto 2
     Mockito.verify(mockSiirtotiedostoClient, Mockito.times(2))
-      .tallennaSiirtotiedosto(any(), any(), any(), any(), any())
+      .tallennaSiirtotiedosto(any(), any(), any(), any(), any(), any())
   }
 
   @Test def testTiedostoNumerotKasvavatBatchienValilla(): Unit = {
@@ -576,9 +633,12 @@ class OvaraServiceTest {
     Mockito.when(valintaDataService.doAvainArvoConversions(any(), any(), any(), any()))
       .thenReturn(baseValintaData())
 
-    val tila = Await.result(service.kasitteleHaku(KK_HAKU, OvaraParams(executionId = EXECUTION_ID)), 30.seconds)
+    val tila = Await.result(service.kasitteleHaku(KK_HAKU,
+      OvaraParams(executionId = EXECUTION_ID, executionStartedAt = EXECUTION_STARTED_AT)), 30.seconds)
 
-    // 600 hakijaa → 2 erää (500 + 100) → 2 valintadata-tiedostoa
+    // 600 hakijaa → 2 erää (500 + 100) → 2 valintadata-tiedostoa samalla aloitushetkellä
     Assertions.assertEquals(3, tila.valintaDataTiedostoNumero)
+    Mockito.verify(service.siirtotiedostoClient, Mockito.times(2)).tallennaSiirtotiedosto(
+      eqTo("valintadata"), any(), eqTo(EXECUTION_ID), any(), eqTo(EXECUTION_STARTED_AT), eqTo(Some(KK_HAKU_OID)))
   }
 }
