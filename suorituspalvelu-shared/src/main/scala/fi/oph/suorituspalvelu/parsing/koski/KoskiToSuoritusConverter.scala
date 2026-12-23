@@ -3,7 +3,7 @@ package fi.oph.suorituspalvelu.parsing.koski
 import fi.oph.suorituspalvelu.business
 import fi.oph.suorituspalvelu.business.LahtokouluTyyppi.{AIKUISTEN_PERUSOPETUS, PERUSOPETUKSEEN_VALMISTAVA_OPETUS, TELMA, TUVA, VAPAA_SIVISTYSTYO, VUOSILUOKKA_9}
 import fi.oph.suorituspalvelu.business.SuoritusTila.{KESKEN, KESKEYTYNYT, VALMIS}
-import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, AmmatillinenPerustutkinto, AmmatillinenTutkintoOsittainen, AmmatillisenTutkinnonOsa, AmmatillisenTutkinnonOsaAlue, AmmattiTutkinto, Arvosana, DIAArvosana, DIALaajuus, DIAOppiaine, DIAOppiaineenKoesuoritus, DIATutkinto, DIAVastaavuustodistuksenTiedot, EBArvosana, EBLaajuus, EBOppiaine, EBOppiaineenOsasuoritus, EBTutkinto, ErikoisAmmattiTutkinto, GeneerinenOpiskeluoikeus, IBArvosana, IBLaajuus, IBOppiaineRyhma, IBOppiaineSuoritus, IBTutkinto, Koodi, Korotus, Laajuus, Lahtokoulu, LahtokouluTyyppi, LukionOppimaara, Opiskeluoikeus, OpiskeluoikeusJakso, PerusopetukseenValmistavaOpetus, PerusopetuksenOpiskeluoikeus, PerusopetuksenOppiaine, PerusopetuksenOppimaara, PerusopetuksenOppimaaranOppiaineidenSuoritus, PerusopetuksenYksilollistaminen, PoistettuOpiskeluoikeus, SuoritusTila, Telma, TelmaArviointi, TelmaOsasuoritus, Tuva, VapaaSivistystyo}
+import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, AmmatillinenPerustutkinto, AmmatillinenTutkintoOsittainen, AmmatillisenTutkinnonOsa, AmmatillisenTutkinnonOsaAlue, AmmattiTutkinto, Arvosana, DIAArvosana, DIALaajuus, DIAOppiaine, DIAOppiaineenKoesuoritus, DIATutkinto, DIAVastaavuustodistuksenTiedot, EBArvosana, EBLaajuus, EBOppiaine, EBOppiaineenOsasuoritus, EBTutkinto, ErikoisAmmattiTutkinto, GeneerinenOpiskeluoikeus, IBArvosana, IBLaajuus, IBOppiaineRyhma, IBOppiaineSuoritus, IBTutkinto, Koodi, Korotus, Laajuus, Lahtokoulu, LahtokouluTyyppi, LisapistekoulutuksenOsasuoritus, LukionOppimaara, Opiskeluoikeus, OpiskeluoikeusJakso, PerusopetukseenValmistavaOpetus, PerusopetuksenOpiskeluoikeus, PerusopetuksenOppiaine, PerusopetuksenOppimaara, PerusopetuksenOppimaaranOppiaineidenSuoritus, PerusopetuksenYksilollistaminen, PoistettuOpiskeluoikeus, SuoritusTila, Telma, TelmaArviointi, TelmaOsasuoritus, Tuva, VapaaSivistystyo}
 import fi.oph.suorituspalvelu.parsing.koski
 import fi.oph.suorituspalvelu.util.KoodistoProvider
 import org.slf4j.LoggerFactory
@@ -359,6 +359,45 @@ object KoskiToSuoritusConverter {
     })
   }
 
+  //Lisäpistekoulutuksen (Tuva, Telma, Opistovuosi) laajuutta kerryttävät osasuoritukset kertymispäivineen.
+  //Ks. lisäpistesääntö: AvainArvoConverter.convertLisapistekoulutukset.
+  // - Osasuorituksella voi olla omia osasuorituksia (VST, Tuva). Jos niillä on laajuus, laajuus kerätään niistä eikä
+  //   yläosasuoritukselta, jotta samaa laajuutta ei lasketa kahdesti.
+  // - Osasuoritus, jolla on hyväksytty arviointi, kerryttää laajuutta aikaisimman hyväksytyn arviointinsa päivänä, koska
+  //   laajuus on lisäpisteiden kannalta kertynyt silloin, kun osasuoritus on ensimmäisen kerran hyväksytty. Jos
+  //   arvioinnilta puuttuu päivä, käytetään yläosasuorituksen päivää.
+  // - Arvioimaton osasuoritus perii yläosasuorituksen hyväksynnän ja päivän (KOSKI ei aina toimita arviointia
+  //   osasuoritukselle). Ylimmällä tasolla yläosasuorituksen roolissa on suoritus: arvioimaton osasuoritus kerryttää
+  //   laajuutta vain, jos suoritus on vahvistettu, ja silloin vahvistuspäivänä.
+  // - Osasuoritus, jolla on vain hylättyjä arviointeja, ei kerrytä laajuutta, eivätkä myöskään sen osasuoritukset.
+  def getLisapistekoulutuksenKerryttavatOsasuoritukset(suoritus: KoskiSuoritus): List[LisapistekoulutuksenOsasuoritus] = {
+    // Yläosasuoritukselta (tai suoritukselta) periytyvä tieto: onko se hyväksytty, ja minä päivänä
+    case class Periytyva(hyvaksytty: Boolean, paiva: Option[LocalDate])
+
+    def kerryttavat(os: KoskiOsaSuoritus, yla: Periytyva): List[LisapistekoulutuksenOsasuoritus] = {
+      val arvioinnit = os.arviointi.toList.flatten
+      val hyvaksytyt = arvioinnit.filter(_.hyväksytty)
+      val oma: Option[Periytyva] =
+        if (hyvaksytyt.nonEmpty)
+          Some(Periytyva(true, hyvaksytyt.flatMap(_.`päivä`).map(p => LocalDate.parse(p)).minByOption(_.toEpochDay).orElse(yla.paiva)))
+        else if (arvioinnit.nonEmpty) None // vain hylättyjä
+        else Some(yla)
+
+      oma.toList.flatMap(tila => {
+        val alaosasuoritukset = os.osasuoritukset.toList.flatten
+        if (alaosasuoritukset.exists(_.koulutusmoduuli.flatMap(_.laajuus).isDefined))
+          alaosasuoritukset.flatMap(alaosasuoritus => kerryttavat(alaosasuoritus, tila))
+        else if (tila.hyvaksytty)
+          os.koulutusmoduuli.flatMap(_.laajuus).map(l => LisapistekoulutuksenOsasuoritus(l.arvo, tila.paiva)).toList
+        else
+          List.empty
+      })
+    }
+
+    val vahvistusPaiva = suoritus.vahvistus.map(v => LocalDate.parse(v.`päivä`))
+    suoritus.osasuoritukset.toList.flatten.flatMap(os => kerryttavat(os, Periytyva(vahvistusPaiva.isDefined, vahvistusPaiva)))
+  }
+
   def toTelma(opiskeluoikeus: KoskiOpiskeluoikeus, suoritus: KoskiSuoritus): Telma = {
     val aloitusPaivamaara = parseAloitus(opiskeluoikeus)
     val vahvistusPaivamaara = suoritus.vahvistus.map(v => LocalDate.parse(v.`päivä`))
@@ -387,7 +426,8 @@ object KoskiToSuoritusConverter {
       suoritus.suorituskieli.map(k => asKoodiObject(k)).getOrElse(dummy()),
       getLisapistekoulutusYhteenlaskettuLaajuus(suoritus, true),
       parseLasnaolot(opiskeluoikeus, None, vahvistusPaivamaara).map(l =>
-        Lahtokoulu(l._1, l._2, oppilaitos.oid, valmistumisVuosi, TELMA.defaultLuokka.get, supaTila, None, TELMA))
+        Lahtokoulu(l._1, l._2, oppilaitos.oid, valmistumisVuosi, TELMA.defaultLuokka.get, supaTila, None, TELMA)),
+      getLisapistekoulutuksenKerryttavatOsasuoritukset(suoritus)
     )
   }
 
@@ -425,7 +465,8 @@ object KoskiToSuoritusConverter {
       getLisapistekoulutusSuoritusvuosi(suoritus),
       getLisapistekoulutusYhteenlaskettuLaajuus(suoritus, true),
       parseLasnaolot(opiskeluoikeus, None, vahvistusPaivamaara).map(l =>
-        Lahtokoulu(l._1, l._2, oppilaitos.oid, valmistumisVuosi, TUVA.defaultLuokka.get, supaTila, None, TUVA))
+        Lahtokoulu(l._1, l._2, oppilaitos.oid, valmistumisVuosi, TUVA.defaultLuokka.get, supaTila, None, TUVA)),
+      getLisapistekoulutuksenKerryttavatOsasuoritukset(suoritus)
     )
 
   def toVapaaSivistystyoKoulutus(opiskeluoikeus: KoskiOpiskeluoikeus, suoritus: KoskiSuoritus): VapaaSivistystyo =
@@ -453,11 +494,12 @@ object KoskiToSuoritusConverter {
       vahvistusPaivamaara,
       keskeytysPaivamaara = parseKeskeytyminen(opiskeluoikeus, supaTila),
       getLisapistekoulutusSuoritusvuosi(suoritus),
-      //Huom. Tässä ei ole filtteröintiä hyväksytyn arvioinnin perusteella vrt. Telma, koska arviointeja ei ole.
-      getLisapistekoulutusYhteenlaskettuLaajuus(suoritus, false),
+      getLisapistekoulutusYhteenlaskettuLaajuus(suoritus, true),
       suoritus.suorituskieli.map(k => asKoodiObject(k)).getOrElse(dummy()),
       parseLasnaolot(opiskeluoikeus, None, vahvistusPaivamaara).map(l =>
-        Lahtokoulu(l._1, l._2, oppilaitos.oid, valmistumisVuosi, VAPAA_SIVISTYSTYO.defaultLuokka.get, supaTila, None, VAPAA_SIVISTYSTYO))
+        Lahtokoulu(l._1, l._2, oppilaitos.oid, valmistumisVuosi, VAPAA_SIVISTYSTYO.defaultLuokka.get, supaTila, None, VAPAA_SIVISTYSTYO)),
+      getLisapistekoulutuksenKerryttavatOsasuoritukset(suoritus),
+      getLisapistekoulutusYhteenlaskettuLaajuus(suoritus, false)
     )
 
   def toPerusopetuksenOppiaine(osaSuoritus: KoskiOsaSuoritus, pakollistenKoodit: Set[String], koodistoProvider: KoodistoProvider): Option[PerusopetuksenOppiaine] = {

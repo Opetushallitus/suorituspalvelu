@@ -1,6 +1,6 @@
 package fi.oph.suorituspalvelu.business
 
-import fi.oph.suorituspalvelu.business.{AmmatillinenPerustutkinto, AmmatillisenTutkinnonOsa, AmmatillisenTutkinnonOsaAlue, Koodi, Oppilaitos}
+import fi.oph.suorituspalvelu.business.{AmmatillinenPerustutkinto, AmmatillisenTutkinnonOsa, AmmatillisenTutkinnonOsaAlue, Koodi, LisapistekoulutuksenOsasuoritus, Oppilaitos}
 import fi.oph.suorituspalvelu.parsing.koski.{Kielistetty, KoskiKoodi, KoskiKoulutusModuuli, KoskiOpiskeluoikeus, KoskiOpiskeluoikeusJakso, KoskiOpiskeluoikeusTila, KoskiSuoritus, KoskiSuoritusTyyppi, KoskiToSuoritusConverter, KoskiVahvistus}
 
 import java.time.LocalDate
@@ -75,13 +75,18 @@ object TestDataUtil {
       jääLuokalle = None
     )
 
+  // Oletuksena koko laajuus yhtenä suoritusvuonna hyväksyttynä osasuorituksena.
+  def getTestLisapisteOsasuoritukset(laajuusArvo: Option[BigDecimal], suoritusVuosi: Int): List[LisapistekoulutuksenOsasuoritus] =
+    laajuusArvo.map(arvo => LisapistekoulutuksenOsasuoritus(arvo, Some(LocalDate.of(suoritusVuosi, 5, 15)))).toList
+
   def getTestTuva(laajuusArvo: Option[BigDecimal] = Some(BigDecimal(10)),
                   aloitusPaivamaara: LocalDate = LocalDate.parse("2021-01-01"),
                   vahvistusPaivamaara: Option[LocalDate] = Some(LocalDate.parse("2022-05-15")),
                   suoritusVuosi: Int = 2022,
                   oppilaitos: Oppilaitos = Oppilaitos(Kielistetty(Some("Testioppilaitos"), None, None), "1.2.3.4"),
                   koskiTila: Koodi = Koodi("valmistunut", "suorituksentila", Some(1)),
-                  supaTila: SuoritusTila = SuoritusTila.VALMIS): Tuva =
+                  supaTila: SuoritusTila = SuoritusTila.VALMIS,
+                  kerryttavatOsasuoritukset: Option[List[LisapistekoulutuksenOsasuoritus]] = None): Tuva =
     Tuva(
       UUID.randomUUID(),
       Kielistetty(Some("Tutkintokoulutukseen valmentava koulutus"), None, None),
@@ -94,7 +99,8 @@ object TestDataUtil {
       keskeytysPaivamaara = None,
       suoritusVuosi,
       laajuusArvo.map(arvo => Laajuus(arvo, Koodi("4", "opintojenlaajusyksikkö", Some(1)), None, None)),
-      List(Lahtokoulu(aloitusPaivamaara, vahvistusPaivamaara, oppilaitos.oid, Some(suoritusVuosi), "tuva", supaTila, None, LahtokouluTyyppi.TUVA))
+      List(Lahtokoulu(aloitusPaivamaara, vahvistusPaivamaara, oppilaitos.oid, Some(suoritusVuosi), "tuva", supaTila, None, LahtokouluTyyppi.TUVA)),
+      kerryttavatOsasuoritukset.getOrElse(getTestLisapisteOsasuoritukset(laajuusArvo, suoritusVuosi))
     )
 
   def getTestTelma(laajuusArvo: Option[BigDecimal] = Some(BigDecimal(13)),
@@ -104,7 +110,8 @@ object TestDataUtil {
                    oppilaitos: Oppilaitos = Oppilaitos(Kielistetty(Some("Testioppilaitos"), None, None), "1.2.3.4"),
                    koskiTila: Koodi = Koodi("valmistunut", "suorituksentila", Some(1)),
                    supaTila: SuoritusTila = SuoritusTila.VALMIS,
-                   suoritusKieli: Koodi = Koodi("FI", "kieli", Some(1))): Telma =
+                   suoritusKieli: Koodi = Koodi("FI", "kieli", Some(1)),
+                   kerryttavatOsasuoritukset: Option[List[LisapistekoulutuksenOsasuoritus]] = None): Telma =
     Telma(
       UUID.randomUUID(),
       Kielistetty(Some("Työhön ja itsenäiseen elämään valmentava koulutus"), None, None),
@@ -118,7 +125,8 @@ object TestDataUtil {
       suoritusVuosi,
       suoritusKieli,
       laajuusArvo.map(arvo => Laajuus(arvo, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None)),
-      List(Lahtokoulu(aloitusPaivamaara, vahvistusPaivamaara, oppilaitos.oid, Some(suoritusVuosi), LahtokouluTyyppi.TELMA.defaultLuokka.get, supaTila, None, LahtokouluTyyppi.TELMA))
+      List(Lahtokoulu(aloitusPaivamaara, vahvistusPaivamaara, oppilaitos.oid, Some(suoritusVuosi), LahtokouluTyyppi.TELMA.defaultLuokka.get, supaTila, None, LahtokouluTyyppi.TELMA)),
+      kerryttavatOsasuoritukset.getOrElse(getTestLisapisteOsasuoritukset(laajuusArvo, suoritusVuosi))
     )
 
   def getTestVapaaSivistystyo(laajuusArvo: Option[BigDecimal] = Some(BigDecimal(14)),
@@ -128,7 +136,9 @@ object TestDataUtil {
                               oppilaitos: Oppilaitos = Oppilaitos(Kielistetty(Some("Testioppilaitos"), None, None), "1.2.3.4"),
                               koskiTila: Koodi = Koodi("valmistunut", "suorituksentila", Some(1)),
                               supaTila: SuoritusTila = SuoritusTila.VALMIS,
-                              suoritusKieli: Koodi = Koodi("FI", "kieli", Some(1))): VapaaSivistystyo =
+                              suoritusKieli: Koodi = Koodi("FI", "kieli", Some(1)),
+                              kerryttavatOsasuoritukset: Option[List[LisapistekoulutuksenOsasuoritus]] = None,
+                              kaikkienOsasuoritustenLaajuusArvo: Option[Option[BigDecimal]] = None): VapaaSivistystyo =
     VapaaSivistystyo(
       UUID.randomUUID(),
       Kielistetty(Some("Kansanopiston opistovuosi"), None, None),
@@ -142,7 +152,9 @@ object TestDataUtil {
       suoritusVuosi,
       laajuusArvo.map(arvo => Laajuus(arvo, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None)),
       suoritusKieli,
-      List(Lahtokoulu(aloitusPaivamaara, vahvistusPaivamaara, oppilaitos.oid, Some(suoritusVuosi), LahtokouluTyyppi.VAPAA_SIVISTYSTYO.defaultLuokka.get, supaTila, None, LahtokouluTyyppi.VAPAA_SIVISTYSTYO))
+      List(Lahtokoulu(aloitusPaivamaara, vahvistusPaivamaara, oppilaitos.oid, Some(suoritusVuosi), LahtokouluTyyppi.VAPAA_SIVISTYSTYO.defaultLuokka.get, supaTila, None, LahtokouluTyyppi.VAPAA_SIVISTYSTYO)),
+      kerryttavatOsasuoritukset.getOrElse(getTestLisapisteOsasuoritukset(laajuusArvo, suoritusVuosi)),
+      kaikkienOsasuoritustenLaajuusArvo.getOrElse(laajuusArvo).map(arvo => Laajuus(arvo, Koodi("6", "opintojenlaajusyksikkö", Some(1)), None, None))
     )
 
   def getTestGeneerinenOpiskeluoikeus(suoritukset: Set[Suoritus],
