@@ -892,6 +892,25 @@ class KoskiParsingTest {
     Assertions.assertEquals(List(Lahtokoulu(LocalDate.parse("2022-06-06"), Some(LocalDate.parse("2023-03-15")), "1.2.246.562.10.54019331674", Some(2023), TELMA.defaultLuokka.get, VALMIS, None, TELMA)), telma.lahtokoulut)
   }
 
+  @Test def testArvioinnitonVapaaSivistystyo(): Unit = {
+    // Aineisto on ajalta ennen kuin KOSKI toimitti VST-osasuorituksille arviointeja. Osaamiskokonaisuuksilla on
+    // alaosasuorituksia, eikä millään ole arviointia. Lisäpisteitä varten (ks. AvainArvoConverter.convertLisapistekoulutukset)
+    // laajuus kertyy alaosasuorituksista suorituksen vahvistuspäivänä, ja vanhaa sääntöä varten säilytetään kaikkien
+    // osasuoritusten laajuus. Hyväksyttyyn laajuuteen arvioimattomat osasuoritukset eivät kuulu.
+    val splitData = KoskiIntegration.splitKoskiDataByHenkilo(this.getClass.getResourceAsStream("/1_2_246_562_24_75291104630.json")).toList
+    val vst = splitData.flatMap(henkilo => henkilo.opiskeluoikeudet.flatMap {
+      case Right(opiskeluoikeus) =>
+        KoskiToSuoritusConverter.parseOpiskeluoikeudet(Seq(KoskiParser.parseKoskiData(opiskeluoikeus.data)), DUMMY_KOODISTOPROVIDER)
+      case Left(exception) => Assertions.fail(exception)
+    }).collect { case o: GeneerinenOpiskeluoikeus => o.suoritukset.collect { case s: VapaaSivistystyo => s } }.flatten.head
+
+    Assertions.assertEquals(2024, vst.suoritusVuosi)
+    Assertions.assertEquals(Some(BigDecimal(0)), vst.hyvaksyttyLaajuus.map(_.arvo))
+    Assertions.assertEquals(List(4.5, 4.5, 4, 4, 4, 4, 10, 8, 5, 5).map(BigDecimal(_)).sorted, vst.kerryttavatOsasuoritukset.map(_.laajuus).sorted)
+    Assertions.assertTrue(vst.kerryttavatOsasuoritukset.forall(_.kertymisPaivamaara == Some(LocalDate.parse("2024-05-25"))))
+    Assertions.assertEquals(Some(BigDecimal(53)), vst.kaikkienOsasuoritustenLaajuus.map(_.arvo))
+  }
+
   @Test def testTelmaOsasuoritukset(): Unit = {
     val fileName = "/telmaosasuoritukset.json"
     val splitData = KoskiIntegration.splitKoskiDataByHenkilo(this.getClass.getResourceAsStream(fileName)).toList
@@ -912,6 +931,8 @@ class KoskiParsingTest {
     Assertions.assertEquals(oikeudet.size, 1)
     Assertions.assertEquals(oikeudet.head.suoritukset.size, 1)
     Assertions.assertEquals(telmaLaajuus.get, 60)
+    Assertions.assertEquals(BigDecimal(60), telmaSuoritus.kerryttavatOsasuoritukset.map(_.laajuus).sum)
+    Assertions.assertTrue(telmaSuoritus.kerryttavatOsasuoritukset.forall(_.kertymisPaivamaara.isDefined))
   }
 
   @Test def testPerusopetuksenOpiskeluoikeudet(): Unit =
@@ -2769,6 +2790,32 @@ class KoskiParsingTest {
         |                  "koodistoUri": "suorituksentyyppi",
         |                  "koodistoVersio": 1
         |                },
+        |                "arviointi": [
+        |                  {
+        |                    "arvosana": {
+        |                      "koodiarvo": "Hylätty",
+        |                      "nimi": {
+        |                        "fi": "Hylätty"
+        |                      },
+        |                      "koodistoUri": "arviointiasteikkovstoppivelvollisille",
+        |                      "koodistoVersio": 1
+        |                    },
+        |                    "päivä": "2024-11-20",
+        |                    "hyväksytty": false
+        |                  },
+        |                  {
+        |                    "arvosana": {
+        |                      "koodiarvo": "Hyväksytty",
+        |                      "nimi": {
+        |                        "fi": "Hyväksytty"
+        |                      },
+        |                      "koodistoUri": "arviointiasteikkovstoppivelvollisille",
+        |                      "koodistoVersio": 1
+        |                    },
+        |                    "päivä": "2024-12-10",
+        |                    "hyväksytty": true
+        |                  }
+        |                ],
         |                "koulutusmoduuli": {
         |                  "laajuus": {
         |                    "arvo": 4.5,
@@ -2805,6 +2852,9 @@ class KoskiParsingTest {
     Assertions.assertEquals(
       Some(Laajuus(4.5, Koodi("2", "opintojenlaajuusyksikko", Some(1)),
       Some(Kielistetty(Some("opintopistettä"), None, None)), Some(Kielistetty(Some("op"), None, None)))), vst.hyvaksyttyLaajuus)
+    // Laajuus kertyy hyväksytyn arvioinnin päivänä, ei suorituksen vahvistuspäivänä eikä hylätyn arvioinnin päivänä
+    Assertions.assertEquals(List(LisapistekoulutuksenOsasuoritus(4.5, Some(LocalDate.parse("2024-12-10")))), vst.kerryttavatOsasuoritukset)
+    Assertions.assertEquals(Some(BigDecimal(4.5)), vst.kaikkienOsasuoritustenLaajuus.map(_.arvo))
     Assertions.assertEquals(Koodi("FI", "kieli", Some(1)), vst.suoritusKieli)
     Assertions.assertEquals(List(Lahtokoulu(LocalDate.parse("2024-05-01"), Some(LocalDate.parse("2025-04-16")), "1.2.246.562.10.63029756333", Some(2025), VAPAA_SIVISTYSTYO.defaultLuokka.get, VALMIS, None, VAPAA_SIVISTYSTYO)), vst.lahtokoulut)
 

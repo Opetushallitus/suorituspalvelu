@@ -286,6 +286,15 @@ case class TelmaArviointi(
   hyvaksytty: Boolean
 )
 
+// Lisäpistekoulutuksen (Telma, Tuva, Opistovuosi) laajuutta kerryttävä osasuoritus ja päivä, jona laajuus kertyi
+// (puuttuu, jos päivää ei voitu päätellä). Lisäpisteoikeuden vuosi päätellään näistä, ks.
+// KoskiToSuoritusConverter.getLisapistekoulutuksenKerryttavatOsasuoritukset ja
+// AvainArvoConverter.convertLisapistekoulutukset.
+case class LisapistekoulutuksenOsasuoritus(
+  laajuus: BigDecimal,
+  kertymisPaivamaara: Option[LocalDate]
+)
+
 case class Telma(
   tunniste: UUID,
   nimi: Kielistetty,
@@ -299,7 +308,8 @@ case class Telma(
   suoritusVuosi: Int,
   suoritusKieli: Koodi,
   hyvaksyttyLaajuus: Option[Laajuus],
-  lahtokoulut: List[Lahtokoulu]
+  lahtokoulut: List[Lahtokoulu],
+  kerryttavatOsasuoritukset: List[LisapistekoulutuksenOsasuoritus]
 ) extends Suoritus, Tyypitetty
 
 case class Tuva(
@@ -314,7 +324,8 @@ case class Tuva(
   keskeytysPaivamaara: Option[LocalDate],
   suoritusVuosi: Int,
   hyvaksyttyLaajuus: Option[Laajuus],
-  lahtokoulut: List[Lahtokoulu]
+  lahtokoulut: List[Lahtokoulu],
+  kerryttavatOsasuoritukset: List[LisapistekoulutuksenOsasuoritus]
 ) extends Suoritus, Tyypitetty
 
 //Opistovuosi
@@ -331,7 +342,11 @@ case class VapaaSivistystyo(
   suoritusVuosi: Int,
   hyvaksyttyLaajuus: Option[Laajuus],
   suoritusKieli: Koodi,
-  lahtokoulut: List[Lahtokoulu]
+  lahtokoulut: List[Lahtokoulu],
+  kerryttavatOsasuoritukset: List[LisapistekoulutuksenOsasuoritus],
+  // Kaikkien osasuoritusten laajuus arvioinneista riippumatta. Käytetään vain ennen vuotta 2027 alkaneiden hakujen
+  // lisäpistepäättelyssä (vanha sääntö), ks. AvainArvoConverter.convertLisapistekoulutukset.
+  kaikkienOsasuoritustenLaajuus: Option[Laajuus]
 ) extends Suoritus, Tyypitetty
 
 //Tähän entiteettiin mallinnetaan sekä NuortenPerusopetuksenOppiaineenOppimaarat että AikuistenPerusopetuksenOppiaineenOppimäärät.

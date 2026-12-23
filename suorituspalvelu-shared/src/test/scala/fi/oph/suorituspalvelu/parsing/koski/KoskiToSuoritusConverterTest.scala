@@ -2,7 +2,7 @@ package fi.oph.suorituspalvelu.parsing.koski
 
 import fi.oph.suorituspalvelu.business.LahtokouluTyyppi.VUOSILUOKKA_9
 import fi.oph.suorituspalvelu.business.SuoritusTila.{KESKEN, KESKEYTYNYT, VALMIS}
-import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, GeneerinenOpiskeluoikeus, KantaOperaatiot, Lahtokoulu, LahtokouluTyyppi, Opiskeluoikeus, OpiskeluoikeusJakso, PerusopetuksenOpiskeluoikeus, PerusopetuksenYksilollistaminen, PoistettuOpiskeluoikeus, SuoritusTila}
+import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, GeneerinenOpiskeluoikeus, KantaOperaatiot, Lahtokoulu, LahtokouluTyyppi, LisapistekoulutuksenOsasuoritus, Opiskeluoikeus, OpiskeluoikeusJakso, PerusopetuksenOpiskeluoikeus, PerusopetuksenYksilollistaminen, PoistettuOpiskeluoikeus, SuoritusTila}
 import fi.oph.suorituspalvelu.integration.KoskiIntegration
 import fi.oph.suorituspalvelu.parsing.koski.{Kielistetty, KoskiArviointi, KoskiErityisenTuenPaatos, KoskiKoodi, KoskiKotiopetusjakso, KoskiKoulutusModuuli, KoskiLaajuus, KoskiLisatiedot, KoskiOpiskeluoikeus, KoskiOpiskeluoikeusJakso, KoskiOpiskeluoikeusTila, KoskiOpiskeluoikeusTyyppi, KoskiOppilaitos, KoskiOsaSuoritus, KoskiParser, KoskiSuoritus, KoskiSuoritusTyyppi, KoskiToSuoritusConverter, KoskiVahvistus}
 import fi.oph.suorituspalvelu.util.KoodistoProvider
@@ -801,6 +801,101 @@ class KoskiToSuoritusConverterTest {
     val resultTrue = KoskiToSuoritusConverter.getLisapistekoulutusYhteenlaskettuLaajuus(suoritus, true)
     Assertions.assertTrue(resultTrue.isDefined)
     Assertions.assertEquals(0, resultTrue.get.arvo.intValue)
+  }
+
+  @Test
+  def testGetLisapistekoulutuksenKerryttavatOsasuoritukset(): Unit = {
+    def arviointi(paiva: Option[String], hyvaksytty: Boolean) = KoskiArviointi(
+      KoskiKoodi(if (hyvaksytty) "Hyväksytty" else "Hylätty", "arviointiasteikkovstoppivelvollisille", Some(1), Kielistetty(None, None, None), None),
+      paiva, hyvaksytty)
+    def osasuoritus(laajuus: Option[BigDecimal], arvioinnit: Option[Set[KoskiArviointi]], alaosasuoritukset: Option[Seq[KoskiOsaSuoritus]] = None) = KoskiOsaSuoritus(
+      tyyppi = KoskiSuoritusTyyppi("vstosaamiskokonaisuus", "suorituksentyyppi", Kielistetty(None, None, None)),
+      koulutusmoduuli = Some(KoskiKoulutusModuuli(
+        tunniste = None,
+        laajuus = laajuus.map(l => KoskiLaajuus(l, Some(KoskiKoodi("2", "opintojenlaajuusyksikko", Some(1), Kielistetty(Some("opintopistettä"), None, None), None)))),
+        kieli = None, pakollinen = None, koulutustyyppi = None, osaAlue = None, `ryhmä` = None, taso = None
+      )),
+      arviointi = arvioinnit,
+      predictedArviointi = None,
+      yksilöllistettyOppimäärä = None,
+      rajattuOppimäärä = None,
+      suorituskieli = None,
+      vastaavuustodistuksenTiedot = None,
+      osasuoritukset = alaosasuoritukset,
+      korotettu = None
+    )
+    def suoritus(vahvistus: Option[String], osasuoritukset: Seq[KoskiOsaSuoritus]) = KoskiSuoritus(
+      tyyppi = KoskiSuoritusTyyppi("vstoppivelvollisillesuunnattukoulutus", "suorituksentyyppi", Kielistetty(None, None, None)),
+      koulutusmoduuli = None,
+      suorituskieli = None,
+      koulusivistyskieli = None,
+      alkamispäivä = None,
+      vahvistus = vahvistus.map(KoskiVahvistus(_)),
+      osasuoritukset = Some(osasuoritukset),
+      arviointi = None,
+      keskiarvo = None,
+      korotettuKeskiarvo = None,
+      korotettuOpiskeluoikeusOid = None,
+      suoritustapa = None,
+      luokka = None,
+      jääLuokalle = None
+    )
+    def d(paiva: String) = Some(LocalDate.parse(paiva))
+
+    val osasuoritukset = Seq(
+      // Hyväksytty kahdesti: aikaisin hyväksytty arviointi ratkaisee, hylätty arviointi ei vaikuta
+      osasuoritus(Some(10), Some(Set(arviointi(Some("2024-09-01"), false), arviointi(Some("2025-03-01"), true), arviointi(Some("2024-12-01"), true)))),
+      // Hyväksytty ilman päivämäärää: suorituksen vahvistuspäivä
+      osasuoritus(Some(5), Some(Set(arviointi(None, true)))),
+      // Vain hylätty arviointi, ei mukaan
+      osasuoritus(Some(7), Some(Set(arviointi(Some("2024-10-01"), false)))),
+      // Ei arviointia: suorituksen vahvistuspäivä
+      osasuoritus(Some(8), None),
+      // Ei laajuutta, ei mukaan
+      osasuoritus(None, Some(Set(arviointi(Some("2024-10-01"), true)))),
+      // Alaosasuoritukset kerryttävät laajuuden yläosasuorituksen sijaan. Arvioimaton alaosasuoritus perii yläosasuorituksen
+      // arviointipäivän, hylätty jää pois.
+      osasuoritus(Some(9), Some(Set(arviointi(Some("2024-11-01"), true))), Some(Seq(
+        osasuoritus(Some(4), Some(Set(arviointi(Some("2024-10-15"), true)))),
+        osasuoritus(Some(3), None),
+        osasuoritus(Some(2), Some(Set(arviointi(Some("2024-10-20"), false))))
+      ))),
+      // Arvioimaton yläosasuoritus: arvioimaton alaosasuoritus perii suorituksen vahvistuspäivän
+      osasuoritus(Some(6), None, Some(Seq(
+        osasuoritus(Some(2), Some(Set(arviointi(Some("2024-08-01"), true)))),
+        osasuoritus(Some(4), None)
+      ))),
+      // Hylätyn yläosasuorituksen alaosasuoritukset eivät kerrytä laajuutta
+      osasuoritus(Some(5), Some(Set(arviointi(Some("2024-11-01"), false))), Some(Seq(
+        osasuoritus(Some(5), Some(Set(arviointi(Some("2024-10-01"), true))))
+      ))),
+      // Alaosasuorituksilla ei laajuutta: laajuus yläosasuoritukselta
+      osasuoritus(Some(1), Some(Set(arviointi(Some("2024-07-01"), true))), Some(Seq(
+        osasuoritus(None, Some(Set(arviointi(Some("2024-06-01"), true))))
+      )))
+    )
+
+    Assertions.assertEquals(List(
+      LisapistekoulutuksenOsasuoritus(10, d("2024-12-01")),
+      LisapistekoulutuksenOsasuoritus(5, d("2025-05-20")),
+      LisapistekoulutuksenOsasuoritus(8, d("2025-05-20")),
+      LisapistekoulutuksenOsasuoritus(4, d("2024-10-15")),
+      LisapistekoulutuksenOsasuoritus(3, d("2024-11-01")),
+      LisapistekoulutuksenOsasuoritus(2, d("2024-08-01")),
+      LisapistekoulutuksenOsasuoritus(4, d("2025-05-20")),
+      LisapistekoulutuksenOsasuoritus(1, d("2024-07-01"))
+    ), KoskiToSuoritusConverter.getLisapistekoulutuksenKerryttavatOsasuoritukset(suoritus(Some("2025-05-20"), osasuoritukset)))
+
+    // Vahvistamaton suoritus: arvioimattomat osasuoritukset eivät kerrytä laajuutta (paitsi hyväksytyn yläosasuorituksen
+    // alla), ja hyväksytty arviointi ilman päivää jää ilman kertymispäivää
+    Assertions.assertEquals(List(
+      LisapistekoulutuksenOsasuoritus(10, d("2024-12-01")),
+      LisapistekoulutuksenOsasuoritus(5, None),
+      LisapistekoulutuksenOsasuoritus(4, d("2024-10-15")),
+      LisapistekoulutuksenOsasuoritus(3, d("2024-11-01")),
+      LisapistekoulutuksenOsasuoritus(2, d("2024-08-01")),
+      LisapistekoulutuksenOsasuoritus(1, d("2024-07-01"))
+    ), KoskiToSuoritusConverter.getLisapistekoulutuksenKerryttavatOsasuoritukset(suoritus(None, osasuoritukset)))
   }
 
   // --- parseLasnaolot tests ---

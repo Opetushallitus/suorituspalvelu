@@ -2,7 +2,7 @@ package fi.oph.suorituspalvelu.mankeli
 
 import fi.oph.suorituspalvelu.business
 import fi.oph.suorituspalvelu.business.PerusopetuksenYksilollistaminen.toIntValue
-import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, AmmatillinenPerustutkinto, AmmattiTutkinto, DIATutkinto, EBTutkinto, ErikoisAmmattiTutkinto, GeneerinenOpiskeluoikeus, Koodi, Laajuus, LukionOppimaara, Opiskeluoikeus, PerusopetuksenOpiskeluoikeus, PerusopetuksenOppiaine, PerusopetuksenOppimaara, PerusopetuksenOppimaaranOppiaineidenSuoritus, PerusopetuksenYksilollistaminen, Suoritus, SuoritusTila, Telma, Tuva, VapaaSivistystyo, YOOpiskeluoikeus}
+import fi.oph.suorituspalvelu.business.{AmmatillinenOpiskeluoikeus, AmmatillinenPerustutkinto, AmmattiTutkinto, DIATutkinto, EBTutkinto, ErikoisAmmattiTutkinto, GeneerinenOpiskeluoikeus, Koodi, Laajuus, LisapistekoulutuksenOsasuoritus, LukionOppimaara, Opiskeluoikeus, PerusopetuksenOpiskeluoikeus, PerusopetuksenOppiaine, PerusopetuksenOppimaara, PerusopetuksenOppimaaranOppiaineidenSuoritus, PerusopetuksenYksilollistaminen, Suoritus, SuoritusTila, Telma, Tuva, VapaaSivistystyo, YOOpiskeluoikeus}
 import fi.oph.suorituspalvelu.integration.client.{AtaruValintalaskentaHakemus, KoutaHaku, Ohjausparametrit}
 import fi.oph.suorituspalvelu.mankeli.ataru.{AtaruArvosanaParser, AvainArvoConverterUtil, AvainArvoDTO}
 import fi.oph.suorituspalvelu.parsing.koski.KoskiUtil
@@ -249,6 +249,8 @@ object AvainArvoConstants {
   final val telmaMinimiLaajuus: BigDecimal = 25
   final val tuvaMinimiLaajuus: BigDecimal = 19
   final val opistovuosiMinimiLaajuus: BigDecimal = 26.5
+  //Ensimmäinen hakuvuosi, jonka hauissa lisäpistekoulutusten suoritusvuosi päätellään osasuoritusten arvioinneista
+  final val lisapistekoulutustenOsasuoritussaantoHakuvuodesta: Int = 2027
 
   val elibilityAtaruTilaToValintalaskentaTila = Map(
     "eligible" -> "ELIGIBLE",
@@ -516,141 +518,159 @@ object AvainArvoConverter {
     }
   }
 
-  def convertTuva(personOid: String, opiskeluoikeudet: Seq[Opiskeluoikeus], vuosiVahintaan: Int, toisenAsteenPohjakoulutus: Option[AvainArvoContainer]): Set[AvainArvoContainer] = {
-    val tuvaSuoritukset = opiskeluoikeudet.collect {
-      case o: GeneerinenOpiskeluoikeus => o.suoritukset.collect { case s: Tuva => s }
-    }.flatten
-    val yhteisLaajuus: BigDecimal = tuvaSuoritukset.flatMap(_.hyvaksyttyLaajuus.map(_.arvo)).sum
-    val kynnyksenYlittamisvuosi: Option[Int] = {
-      val sorted = tuvaSuoritukset.sortBy(_.suoritusVuosi)
-      sorted.foldLeft((BigDecimal(0), Option.empty[Int])) { case ((cumulative, found), suoritus) =>
-        if (found.isDefined) (cumulative, found)
-        else {
-          val newCumulative = cumulative + suoritus.hyvaksyttyLaajuus.map(_.arvo).getOrElse(BigDecimal(0))
-          if (newCumulative >= AvainArvoConstants.tuvaMinimiLaajuus) (newCumulative, Some(suoritus.suoritusVuosi))
-          else (newCumulative, None)
-        }
-      }._2
+  // Lisäpistekoulutuksen suoritus kynnyslaskentaa varten.
+  //  - Osasuoritussääntö käyttää laajuutta kerryttäviä osasuorituksia. Suoritusvuotta (vahvistusvuosi tai kuluva vuosi)
+  //    käytetään niille, joiden kertymispäivää ei voitu päätellä.
+  //  - Vanha sääntö käyttää suoritusvuotta ja suorituksen laajuutta (vanhanSaannonLaajuus).
+  private case class LisapistekoulutuksenSuoritus(suoritusVuosi: Int,
+                                                  kerryttavatOsasuoritukset: List[LisapistekoulutuksenOsasuoritus],
+                                                  vanhanSaannonLaajuus: BigDecimal)
+
+  // Minimilaajuuden täyttymisvuosi ja selite sille, esim. "vuonna 2025 (osasuorituksen kertymispäivä 2025-05-15)".
+  private case class KynnyksenYlitys(vuosi: Int, selite: String)
+
+  // Osasuoritussääntö: kerryttävät osasuoritukset kertymispäivien järjestyksessä. Palauttaa yhteislaajuuden ja ylityksen.
+  private def kynnysOsasuorituksista(suoritukset: Seq[LisapistekoulutuksenSuoritus], minimiLaajuus: BigDecimal): (BigDecimal, Option[KynnyksenYlitys]) = {
+    // (vuosi, kertymispäivä, laajuus). Päivämäärättömät osasuoritukset lajitellaan oman vuotensa loppuun.
+    val osasuoritukset: Seq[(Int, Option[LocalDate], BigDecimal)] = suoritukset.flatMap(s =>
+      s.kerryttavatOsasuoritukset.map(os => (os.kertymisPaivamaara.map(_.getYear).getOrElse(s.suoritusVuosi), os.kertymisPaivamaara, os.laajuus))
+    ).sortBy((vuosi, paiva, _) => (vuosi, paiva.map(_.toEpochDay).getOrElse(Long.MaxValue)))
+
+    val kertyneet = osasuoritukset.scanLeft(BigDecimal(0))((kertynyt, os) => kertynyt + os._3).tail
+    val ylitys = osasuoritukset.zip(kertyneet).collectFirst {
+      case ((vuosi, Some(paiva), _), kertynyt) if kertynyt >= minimiLaajuus =>
+        KynnyksenYlitys(vuosi, s"vuonna $vuosi (osasuorituksen kertymispäivä $paiva)")
+      case ((vuosi, None, _), kertynyt) if kertynyt >= minimiLaajuus =>
+        KynnyksenYlitys(vuosi, s"vuonna $vuosi (osasuorituksen kertymispäivää ei voitu päätellä, käytettiin suorituksen suoritusvuotta)")
     }
-    val tuoreinOnRiittavanTuore: Boolean = kynnyksenYlittamisvuosi.exists(_ >= vuosiVahintaan)
-    val pohjakoulutusSallii = toisenAsteenPohjakoulutus.map(_.arvo).exists(arvo => !arvo.equals(AvainArvoConstants.POHJAKOULUTUS_ULKOMAILLA_SUORITETTU_KOULUTUS) && !arvo.equals(AvainArvoConstants.POHJAKOULUTUS_EI_PAATTOTODISTUSTA))
-
-    val suoritusSelite = tuvaSuoritukset match {
-      case tuvat if tuvat.isEmpty =>
-        Seq(s"Ei löytynyt lainkaan Tuva-suoritusta.")
-      case _ if kynnyksenYlittamisvuosi.isDefined && !tuoreinOnRiittavanTuore =>
-        Seq(s"Tuva-suoritusten minimilaajuus saavutettiin vuonna ${kynnyksenYlittamisvuosi.get}, mikä on liian vanha (vähintään $vuosiVahintaan vaaditaan).")
-      case _ if kynnyksenYlittamisvuosi.isDefined && pohjakoulutusSallii =>
-        Seq(s"Tuva-suoritusten yhteislaajuus on $yhteisLaajuus ja minimilaajuus saavutettiin vuonna ${kynnyksenYlittamisvuosi.get}.")
-      case _ if kynnyksenYlittamisvuosi.isDefined && !pohjakoulutusSallii =>
-        Seq(s"Tuva-suoritusten yhteislaajuus on $yhteisLaajuus, mutta hakijan pohjakoulutus (${toisenAsteenPohjakoulutus.map(_.arvo)}) ei salli lisäpistekoulutusten huomioimista.")
-      case _ =>
-        Seq(s"Tuva-suoritusten yhteislaajuus $yhteisLaajuus ei riitä (minimi: ${AvainArvoConstants.tuvaMinimiLaajuus}).")
-    }
-
-    val tuvaHuomioidaan: Boolean = pohjakoulutusSallii && tuoreinOnRiittavanTuore
-    val suoritusArvo = AvainArvoContainer(AvainArvoConstants.tuvaSuoritettuKey, tuvaHuomioidaan.toString, suoritusSelite)
-
-    val suoritusVuosiArvo = if (tuvaHuomioidaan) {
-      Some(AvainArvoContainer(AvainArvoConstants.tuvaSuoritusvuosiKey, kynnyksenYlittamisvuosi.get.toString))
-    } else None
-
-    suoritusVuosiArvo.map(Set(suoritusArvo, _)).getOrElse(Set(suoritusArvo))
+    (osasuoritukset.map(_._3).sum, ylitys)
   }
 
-  def convertTelma(personOid: String, opiskeluoikeudet: Seq[Opiskeluoikeus], vuosiVahintaan: Int, toisenAsteenPohjakoulutus: Option[AvainArvoContainer]): Set[AvainArvoContainer] = {
-    val telmat = opiskeluoikeudet.collect {
-      case o: AmmatillinenOpiskeluoikeus => o.suoritukset.collect { case s: Telma => s }
-    }.flatten
-    val yhteisLaajuus: BigDecimal = telmat.flatMap(_.hyvaksyttyLaajuus.map(_.arvo)).sum
-    val kynnyksenYlittamisvuosi: Option[Int] = {
-      val sorted = telmat.sortBy(_.suoritusVuosi)
-      sorted.foldLeft((BigDecimal(0), Option.empty[Int])) { case ((cumulative, found), suoritus) =>
-        if (found.isDefined) (cumulative, found)
-        else {
-          val newCumulative = cumulative + suoritus.hyvaksyttyLaajuus.map(_.arvo).getOrElse(BigDecimal(0))
-          if (newCumulative >= AvainArvoConstants.telmaMinimiLaajuus) (newCumulative, Some(suoritus.suoritusVuosi))
-          else (newCumulative, None)
-        }
-      }._2
+  // Vanha sääntö: suoritusten laajuudet suoritusvuosien järjestyksessä. Palauttaa yhteislaajuuden ja ylityksen.
+  private def kynnysSuorituksista(suoritukset: Seq[LisapistekoulutuksenSuoritus], minimiLaajuus: BigDecimal): (BigDecimal, Option[KynnyksenYlitys]) = {
+    val jarjestetyt = suoritukset.sortBy(_.suoritusVuosi)
+    val kertyneet = jarjestetyt.scanLeft(BigDecimal(0))((kertynyt, s) => kertynyt + s.vanhanSaannonLaajuus).tail
+    val ylitys = jarjestetyt.zip(kertyneet).collectFirst {
+      case (s, kertynyt) if kertynyt >= minimiLaajuus => KynnyksenYlitys(s.suoritusVuosi, s"vuonna ${s.suoritusVuosi}")
     }
-    val tuoreinOnRiittavanTuore: Boolean = kynnyksenYlittamisvuosi.exists(_ >= vuosiVahintaan)
-    val pohjakoulutusSallii = toisenAsteenPohjakoulutus.map(_.arvo).exists(arvo => !arvo.equals(AvainArvoConstants.POHJAKOULUTUS_ULKOMAILLA_SUORITETTU_KOULUTUS) && !arvo.equals(AvainArvoConstants.POHJAKOULUTUS_EI_PAATTOTODISTUSTA))
-
-    val suoritusSelite = telmat match {
-      case telmaSuoritukset if telmaSuoritukset.isEmpty =>
-        Seq(s"Ei löytynyt lainkaan Telma-suoritusta.")
-      case _ if kynnyksenYlittamisvuosi.isDefined && !tuoreinOnRiittavanTuore =>
-        Seq(s"Telma-suoritusten minimilaajuus saavutettiin vuonna ${kynnyksenYlittamisvuosi.get}, mikä on liian vanha (vähintään $vuosiVahintaan vaaditaan).")
-      case _ if kynnyksenYlittamisvuosi.isDefined && pohjakoulutusSallii =>
-        Seq(s"Telma-suoritusten yhteislaajuus on $yhteisLaajuus ja minimilaajuus saavutettiin vuonna ${kynnyksenYlittamisvuosi.get}.")
-      case _ if kynnyksenYlittamisvuosi.isDefined && !pohjakoulutusSallii =>
-        Seq(s"Telma-suoritusten yhteislaajuus on $yhteisLaajuus, mutta hakijan pohjakoulutus (${toisenAsteenPohjakoulutus.map(_.arvo)}) ei salli lisäpistekoulutusten huomioimista.")
-      case _ =>
-        Seq(s"Telma-suoritusten yhteislaajuus $yhteisLaajuus ei riitä (minimi: ${AvainArvoConstants.telmaMinimiLaajuus}).")
-    }
-
-    val telmaHuomioidaan: Boolean = pohjakoulutusSallii && tuoreinOnRiittavanTuore
-    val suoritusArvo = AvainArvoContainer(AvainArvoConstants.telmaSuoritettuKey, telmaHuomioidaan.toString, suoritusSelite)
-
-    val suoritusVuosiArvo = if (telmaHuomioidaan) {
-      Some(AvainArvoContainer(AvainArvoConstants.telmaSuoritusvuosiKey, kynnyksenYlittamisvuosi.get.toString))
-    } else None
-
-    suoritusVuosiArvo.map(Set(suoritusArvo, _)).getOrElse(Set(suoritusArvo))
+    (jarjestetyt.map(_.vanhanSaannonLaajuus).sum, ylitys)
   }
 
-  def convertOpistovuosi(personOid: String, opiskeluoikeudet: Seq[Opiskeluoikeus], vuosiVahintaan: Int, toisenAsteenPohjakoulutus: Option[AvainArvoContainer]): Set[AvainArvoContainer] = {
-    val vstOpistovuodet = opiskeluoikeudet.collect {
-      case o: GeneerinenOpiskeluoikeus => o.suoritukset.collect { case s: VapaaSivistystyo => s }
-    }.flatten
+  // Yhden lisäpistekoulutustyypin päättely, ks. säännöt convertLisapistekoulutukset-metodin kuvauksesta.
+  private def convertLisapistekoulutus(nimi: String,
+                                       suoritukset: Seq[LisapistekoulutuksenSuoritus],
+                                       minimiLaajuus: BigDecimal,
+                                       suoritettuKey: String,
+                                       suoritusvuosiKey: String,
+                                       vuosiVahintaan: Int,
+                                       osasuoritussaanto: Boolean,
+                                       toisenAsteenPohjakoulutus: Option[AvainArvoContainer]): Set[AvainArvoContainer] = {
+    val (yhteisLaajuus, kynnyksenYlitys) =
+      if (osasuoritussaanto) kynnysOsasuorituksista(suoritukset, minimiLaajuus) else kynnysSuorituksista(suoritukset, minimiLaajuus)
+    val laajuudenKuvaus = if (osasuoritussaanto) s"$nimi-suoritusten osasuoritusten" else s"$nimi-suoritusten"
+    val kynnyksenYlittamisvuosi: Option[Int] = kynnyksenYlitys.map(_.vuosi)
+    val kynnyksenYlitysSelite = kynnyksenYlitys.map(_.selite).getOrElse("")
 
-    val yhteisLaajuus: BigDecimal = vstOpistovuodet.flatMap(_.hyvaksyttyLaajuus.map(_.arvo)).sum
-    val kynnyksenYlittamisvuosi: Option[Int] = {
-      val sorted = vstOpistovuodet.sortBy(_.suoritusVuosi)
-      sorted.foldLeft((BigDecimal(0), Option.empty[Int])) { case ((cumulative, found), suoritus) =>
-        if (found.isDefined) (cumulative, found)
-        else {
-          val newCumulative = cumulative + suoritus.hyvaksyttyLaajuus.map(_.arvo).getOrElse(BigDecimal(0))
-          if (newCumulative >= AvainArvoConstants.opistovuosiMinimiLaajuus) (newCumulative, Some(suoritus.suoritusVuosi))
-          else (newCumulative, None)
-        }
-      }._2
-    }
     val tuoreinOnRiittavanTuore: Boolean = kynnyksenYlittamisvuosi.exists(_ >= vuosiVahintaan)
     val pohjakoulutusSallii = toisenAsteenPohjakoulutus.map(_.arvo).exists(arvo => !arvo.equals(AvainArvoConstants.POHJAKOULUTUS_ULKOMAILLA_SUORITETTU_KOULUTUS) && !arvo.equals(AvainArvoConstants.POHJAKOULUTUS_EI_PAATTOTODISTUSTA))
 
-    val suoritusSelite = vstOpistovuodet match {
-      case opistovuodet if opistovuodet.isEmpty =>
-        Seq(s"Ei löytynyt lainkaan Opistovuosi-suoritusta.")
+    val suoritusSelite = suoritukset match {
+      case s if s.isEmpty =>
+        Seq(s"Ei löytynyt lainkaan $nimi-suoritusta.")
       case _ if kynnyksenYlittamisvuosi.isDefined && !tuoreinOnRiittavanTuore =>
-        Seq(s"Opistovuosi-suoritusten minimilaajuus saavutettiin vuonna ${kynnyksenYlittamisvuosi.get}, mikä on liian vanha (vähintään $vuosiVahintaan vaaditaan).")
+        Seq(s"$laajuudenKuvaus minimilaajuus saavutettiin $kynnyksenYlitysSelite, mikä on liian vanha (vähintään $vuosiVahintaan vaaditaan).")
       case _ if kynnyksenYlittamisvuosi.isDefined && pohjakoulutusSallii =>
-        Seq(s"Opistovuosi-suoritusten yhteislaajuus on $yhteisLaajuus ja minimilaajuus saavutettiin vuonna ${kynnyksenYlittamisvuosi.get}.")
+        Seq(s"$laajuudenKuvaus yhteislaajuus on $yhteisLaajuus ja minimilaajuus saavutettiin $kynnyksenYlitysSelite.")
       case _ if kynnyksenYlittamisvuosi.isDefined && !pohjakoulutusSallii =>
-        Seq(s"Opistovuosi-suoritusten yhteislaajuus on $yhteisLaajuus, mutta hakijan pohjakoulutus (${toisenAsteenPohjakoulutus.map(_.arvo)}) ei salli lisäpistekoulutusten huomioimista.")
+        Seq(s"$laajuudenKuvaus yhteislaajuus on $yhteisLaajuus, mutta hakijan pohjakoulutus (${toisenAsteenPohjakoulutus.map(_.arvo)}) ei salli lisäpistekoulutusten huomioimista.")
       case _ =>
-        Seq(s"Opistovuosi-suoritusten yhteislaajuus $yhteisLaajuus ei riitä (minimi: ${AvainArvoConstants.opistovuosiMinimiLaajuus}).")
+        Seq(s"$laajuudenKuvaus yhteislaajuus $yhteisLaajuus ei riitä (minimi: $minimiLaajuus).")
     }
 
-    val opistovuosiHuomioidaan: Boolean = pohjakoulutusSallii && tuoreinOnRiittavanTuore
-    val suoritusArvo = AvainArvoContainer(AvainArvoConstants.opistovuosiSuoritettuKey, opistovuosiHuomioidaan.toString, suoritusSelite)
-
-    val suoritusVuosiArvo = if (opistovuosiHuomioidaan) {
-      Some(AvainArvoContainer(AvainArvoConstants.opistovuosiSuoritusvuosiKey, kynnyksenYlittamisvuosi.get.toString))
-    } else None
+    val huomioidaan: Boolean = pohjakoulutusSallii && tuoreinOnRiittavanTuore
+    val suoritusArvo = AvainArvoContainer(suoritettuKey, huomioidaan.toString, suoritusSelite)
+    val suoritusVuosiArvo = if (huomioidaan) kynnyksenYlittamisvuosi.map(vuosi => AvainArvoContainer(suoritusvuosiKey, vuosi.toString)) else None
 
     Set(suoritusArvo) ++ suoritusVuosiArvo
   }
 
+  private def laajuusArvo(laajuus: Option[Laajuus]): BigDecimal = laajuus.map(_.arvo).getOrElse(BigDecimal(0))
+
+  def convertTuva(personOid: String, opiskeluoikeudet: Seq[Opiskeluoikeus], vuosiVahintaan: Int, osasuoritussaanto: Boolean, toisenAsteenPohjakoulutus: Option[AvainArvoContainer]): Set[AvainArvoContainer] = {
+    val tuvat = opiskeluoikeudet.collect {
+      case o: GeneerinenOpiskeluoikeus => o.suoritukset.collect {
+        case s: Tuva => LisapistekoulutuksenSuoritus(s.suoritusVuosi, s.kerryttavatOsasuoritukset, laajuusArvo(s.hyvaksyttyLaajuus))
+      }
+    }.flatten
+    convertLisapistekoulutus("Tuva", tuvat, AvainArvoConstants.tuvaMinimiLaajuus, AvainArvoConstants.tuvaSuoritettuKey,
+      AvainArvoConstants.tuvaSuoritusvuosiKey, vuosiVahintaan, osasuoritussaanto, toisenAsteenPohjakoulutus)
+  }
+
+  def convertTelma(personOid: String, opiskeluoikeudet: Seq[Opiskeluoikeus], vuosiVahintaan: Int, osasuoritussaanto: Boolean, toisenAsteenPohjakoulutus: Option[AvainArvoContainer]): Set[AvainArvoContainer] = {
+    val telmat = opiskeluoikeudet.collect {
+      case o: AmmatillinenOpiskeluoikeus => o.suoritukset.collect {
+        case s: Telma => LisapistekoulutuksenSuoritus(s.suoritusVuosi, s.kerryttavatOsasuoritukset, laajuusArvo(s.hyvaksyttyLaajuus))
+      }
+    }.flatten
+    convertLisapistekoulutus("Telma", telmat, AvainArvoConstants.telmaMinimiLaajuus, AvainArvoConstants.telmaSuoritettuKey,
+      AvainArvoConstants.telmaSuoritusvuosiKey, vuosiVahintaan, osasuoritussaanto, toisenAsteenPohjakoulutus)
+  }
+
+  def convertOpistovuosi(personOid: String, opiskeluoikeudet: Seq[Opiskeluoikeus], vuosiVahintaan: Int, osasuoritussaanto: Boolean, toisenAsteenPohjakoulutus: Option[AvainArvoContainer]): Set[AvainArvoContainer] = {
+    val opistovuodet = opiskeluoikeudet.collect {
+      case o: GeneerinenOpiskeluoikeus => o.suoritukset.collect {
+        // Vanha sääntö laski VST:lle kaikkien osasuoritusten laajuuden arvioinneista riippumatta
+        case s: VapaaSivistystyo => LisapistekoulutuksenSuoritus(s.suoritusVuosi, s.kerryttavatOsasuoritukset, laajuusArvo(s.kaikkienOsasuoritustenLaajuus))
+      }
+    }.flatten
+    convertLisapistekoulutus("Opistovuosi", opistovuodet, AvainArvoConstants.opistovuosiMinimiLaajuus, AvainArvoConstants.opistovuosiSuoritettuKey,
+      AvainArvoConstants.opistovuosiSuoritusvuosiKey, vuosiVahintaan, osasuoritussaanto, toisenAsteenPohjakoulutus)
+  }
+
+  /**
+   * Lisäpistekoulutukset (Tuva, Telma, Opistovuosi) toisen asteen yhteishaussa. Muille hauille ei palauteta mitään.
+   *
+   * Kullekin koulutustyypille päätellään avaimet LISAKOULUTUS_<tyyppi> (true/false) ja, jos true,
+   * LISAPISTEKOULUTUS_<tyyppi>_SUORITUSVUOSI. Kaikissa hauissa suoritusvuoden on oltava vähintään hakuvuosi - 1, ja
+   * hakijan toisen asteen pohjakoulutus ei saa olla ulkomainen tai "ei päättötodistusta". Minimilaajuudet ovat
+   * Tuva 19, Telma 25 ja Opistovuosi 26.5.
+   *
+   * Hakuvuodesta 2027 alkaen (AvainArvoConstants.lisapistekoulutustenOsasuoritussaantoHakuvuodesta) sekä hauissa,
+   * joilla ei ole hakuvuotta, käytetään osasuoritussääntöä:
+   *  - Laajuus kertyy osasuorituksista, ja kullekin osasuoritukselle päätellään kertymispäivä (tarkemmin:
+   *    KoskiToSuoritusConverter.getLisapistekoulutuksenKerryttavatOsasuoritukset). Hyväksytysti arvioitu osasuoritus
+   *    kerryttää laajuutta aikaisimman hyväksytyn arviointinsa päivänä. Arvioimaton osasuoritus perii
+   *    yläosasuorituksensa päivän, ja ylimmällä tasolla suorituksen vahvistuspäivän; vahvistamattoman suorituksen
+   *    arvioimattomat osasuoritukset eivät kerrytä laajuutta. Pelkästään hylätyt osasuoritukset eivät kerrytä laajuutta.
+   *  - Jos osasuorituksella on omia osasuorituksia (VST, Tuva), laajuus kerätään niistä alhaalta ylöspäin, ja
+   *    arvioimattomat alaosasuoritukset perivät yläosasuorituksen päivän.
+   *  - Saman tyypin kaikkien suoritusten osasuoritukset lasketaan yhteen kertymispäivien järjestyksessä.
+   *    Suoritusvuosi on sen osasuorituksen kertymisvuosi, jolla kertynyt laajuus saavuttaa minimilaajuuden.
+   *    Lisäpisteoikeus voi siis syntyä jo ennen kuin koko suoritus on valmis. Jos kertymispäivää ei voitu päätellä
+   *    (hyväksytty arviointi ilman päivää vahvistamattomassa suorituksessa), käytetään kuluvaa vuotta.
+   *
+   * Tätä aiemmissa hauissa käytetään vanhaa sääntöä, joka tuottaa samat tulokset kuin ennen muutosta:
+   *  - Saman tyypin suoritusten laajuudet lasketaan yhteen suoritusvuosien (vahvistusvuosi tai kuluva vuosi)
+   *    järjestyksessä, ja suoritusvuosi on sen suorituksen vuosi, jolla minimilaajuus täyttyy.
+   *  - Tuvalle ja Telmalle laajuus on hyväksyttyjen osasuoritusten laajuus, VST:lle kaikkien osasuoritusten laajuus
+   *    arvioinneista riippumatta (VapaaSivistystyo.kaikkienOsasuoritustenLaajuus).
+   *
+   * Muutoksen syy: koko suorituksen vahvistusvuosi saattoi olla liian myöhäinen, jos minimilaajuus oli täyttynyt jo
+   * edellisenä vuonna. Samalla KOSKI alkoi toimittaa arvioinnit päivämäärineen myös vapaan sivistystyön
+   * osasuorituksille. Aiempia hakuja ei haluta muuttaa, koska niiden tuloksia voidaan edelleen laskea uudelleen
+   * (esim. valintadatan haku tai Ovara-siirto kaikille hauille), ja niissä luetaan haun valintalaskentapäivän
+   * aikaisia versioita, joista VST-arvioinnit puuttuvat. KOSKI-tiedot haetaan muutoksen yhteydessä uudelleen, jotta
+   * nykyiset versiot sisältävät VST-arvioinnit.
+   */
   def convertLisapistekoulutukset(personOid: String, opiskeluoikeudet: Seq[Opiskeluoikeus], haku: KoutaHaku, toisenAsteenPohjakoulutus: Option[AvainArvoContainer]): Set[AvainArvoContainer] = {
     if (haku.isToisenAsteenYhteisHaku()) {
       val vuosiVahintaan = haku.hakuvuosi.map(vuosi => vuosi - 1).getOrElse(LocalDate.now().getYear)
+      val osasuoritussaanto = haku.hakuvuosi.forall(_ >= AvainArvoConstants.lisapistekoulutustenOsasuoritussaantoHakuvuodesta)
 
       //todo kansanopisto?
-      val tuvaArvot = convertTuva(personOid, opiskeluoikeudet, vuosiVahintaan, toisenAsteenPohjakoulutus)
-      val telmaArvot = convertTelma(personOid, opiskeluoikeudet, vuosiVahintaan, toisenAsteenPohjakoulutus)
-      val opistovuosiArvot = convertOpistovuosi(personOid, opiskeluoikeudet, vuosiVahintaan, toisenAsteenPohjakoulutus)
+      val tuvaArvot = convertTuva(personOid, opiskeluoikeudet, vuosiVahintaan, osasuoritussaanto, toisenAsteenPohjakoulutus)
+      val telmaArvot = convertTelma(personOid, opiskeluoikeudet, vuosiVahintaan, osasuoritussaanto, toisenAsteenPohjakoulutus)
+      val opistovuosiArvot = convertOpistovuosi(personOid, opiskeluoikeudet, vuosiVahintaan, osasuoritussaanto, toisenAsteenPohjakoulutus)
 
       tuvaArvot ++ telmaArvot ++ opistovuosiArvot
     } else {
